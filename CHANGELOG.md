@@ -63,6 +63,40 @@ FileOrganizer-v1.0.0-Windows.zip
 
 ---
 
-## [Unreleased]
+## [2.0.0] - 2026-12-24
 
-Future changes will be documented here before the next version is released.
+### Added *(v2.0.0 release — WP1 through WP7)*
+
+* Modularized architecture into `src/core/`, `src/services/`, `src/infrastructure/`, and `src/presentation/` with single version source (`src/version.py` = `2.0.0`), original programmatic multi-resolution icon (`packaging/generate_icon.py` → `assets/icon.ico`, 7 frames `16..256` px, MIT License), and Windows PE metadata (`packaging/version_info.txt`, `flags=0x0`).
+* Added Dry Run, cooperative cancellation, structured progress reporting, and Rename/Skip duplicate handling strategies.
+* Added persistent atomic JSON settings, operation history, rotating logs, Windows cross-process single-instance protection, and Windows-only write-ahead-journaled persistent Undo with startup recovery (POSIX persistent Undo intentionally disabled).
+* Added Custom Organization Rules & Exclusions, Organization Profiles (import/export), explainable preview with search/filter/sort/export, and hardened CSV/JSON `ExportService` (atomic no-clobber writes, authorized overwrite identity verification, parent pinning, and CSV formula mitigation).
+* Added read-only Storage Analytics & Insights Dashboard.
+* Added Exact Duplicate Finder (WP6-C2..C6) with streamed SHA-256 hashing, 5-step identity continuity, hard-link alias classification, multi-folder scanning, opt-in iterative recursive traversal, directory diagnostics, stale-result guards, CSV/JSON export, and reversible Windows-only single-folder non-recursive Duplicate Quarantine integrated with persistent Undo.
+* Added `docs/DUPLICATE_FINDER.md`, `SECURITY.md`, and `packaging/THIRD_PARTY_NOTICES.txt`; updated `README.md` to clearly document `v2.0.0` alongside historical `v1.0.0`.
+* Added PEP 639 `[build-system]` (`setuptools>=77`), SPDX `license = "MIT"`, `license-files = ["LICENSE"]`, and setuptools `src/` discovery configuration to `pyproject.toml`, aligned Ruff `target-version` to `"py311"`, added `artifacts/` to `.gitignore`, and dynamically bundled `LICENSE`, `THIRD_PARTY_NOTICES.txt`, CPython `LICENSE.txt`, and PyInstaller `COPYING.txt` into the PyInstaller `onedir` bundle via `FileOrganizer.spec` (`_internal/`).
+
+### Changed
+
+* Replaced `shutil.move()` in `_move_file`, `_rollback_moves`, and `undo_organization` with a no-clobber `_no_clobber_move()` engine: `os.rename()` on Windows, `os.link()` + identity-verified `os.unlink()` on POSIX, and exclusive-creation (`O_CREAT | O_EXCL`) copy with Win32 `CreateFileW(..., FILE_FLAG_OPEN_REPARSE_POINT)` / POSIX `O_NOFOLLOW` source opening, `fsync`, size/identity verification, and `(st_dev, st_ino)`-checked cleanup (`_unlink_if_same_file()`) for cross-volume moves or filesystems without hard links.
+* Standardized selected-root boundary validation (`_is_within_root()`, `_resolve_restore_boundary()`, `_directory_chain()`, `_validate_directory_chain()` with `include_stop=False`) so an explicitly selected linked root is trusted across organize, rollback, undo, and GUI Undo checks while descendant symlinks/junctions below it are rejected, and anchors (`/`, `C:\`) or unrelated `.` paths are never treated as trusted roots.
+* Added explicit optional `root=` parameter to `_rollback_moves()` and `undo_organization()` (backward-compatible), tracked `last_operation_root` in `src/gui.py`, and preserved Undo records when root validation fails.
+* Added `_is_junction()` compatibility helper using `Path.is_junction()` on Python 3.12+ with an `os.lstat()` reparse-tag fallback for older Windows Python versions.
+* Updated `_entry_exists_strict()` to check links/junctions before calling `exists()`.
+* Hardened filesystem-safety checks in `src/organizer.py` to fail closed on `OSError` during destination collision checks (`get_unique_path`, `_get_destination_path`), move checks (`_move_file`), rollback (`_rollback_moves`), and undo (`undo_organization`).
+* Added Windows NTFS directory junction detection alongside symbolic-link rejection in regular-file checks, category-directory checks, rollback, and undo.
+* Preserved explicit refusal error messages when rejecting symbolic-link or junction category directories.
+* Eliminated redundant directory scans in `get_files` and `organize_folder` (single `iterdir()` pass per call).
+* Rejected empty or whitespace-only string paths in `_record_paths` and checked `Mapping` types consistently in `_rollback_moves`.
+* Updated `src/gui.py` to reuse `CATEGORY_ORDER` and validation helpers from `src/organizer.py`, bind uppercase keyboard shortcuts (`Ctrl+O`, `Ctrl+P`, `Ctrl+Z`) for Caps Lock compatibility, avoid redundant resize font reconfigurations, cancel the pending queue poll timer on close, handle `tk.TclError` across `process_operation_queue()` (including nested `handle_operation_result()`), preserve active Undo history when re-organizing a folder with no loose files, warn before discarding undo history when selecting a new folder, preserve retryable Undo records on transient `OSError` or root validation failure in `get_remaining_undo_items()`, and fix `update_button_states()` so `Browse Folder` and `Clear` restore their intended background colors after busy/idle transitions (adding `disabledforeground` to `Browse Folder`).
+* Replaced `assets/screenshots/*.png` with sanitized captures generated from synthetic demonstration files (`C:\Demo\SampleFolder`) matching the current application appearance.
+* Cleaned up `FileOrganizer.spec` indentation and formatted source and test files with Ruff.
+* Expanded `.github/workflows/ci.yml` to run Ruff lint/format checks and branch coverage in CI.
+* Updated `README.md` to match supported extensions, no-clobber and selected-root guarantees, residual race limitations, Python version compatibility, project structure, and current test/coverage metrics.
+
+### Testing
+
+* Fixed mojibake filename in `test_organize_preserves_unicode_filename` (`résumé.pdf`).
+* Added targeted tests for real no-clobber move behavior, destination file/directory race conditions, Windows locked-file handling, simulated cross-volume and POSIX hardlink moves, partial-copy and source-unlink cleanup, identity-checked cleanup and replacement-file preservation, mid-copy source modification detection, Win32 `CreateFileW` no-follow source opening, linked selected-root organize/rollback/undo and descendant rejection, `_is_junction` fallback, empty re-organize Undo preservation, transient `OSError` and root-validation Undo preservation, `tk.TclError` shutdown safety, button state/color restoration across repeated busy/idle transitions (mocked and real Tk widgets), and non-display GUI/entry-point behavior (`tests/test_gui.py`).
+* Verified `482 passed, 14 skipped, 524 subtests passed` with `79%` overall branch coverage across `src/` (`11,919` statements, `3,498` branches) in WP6-C9-R1 (14 expected Windows privilege skips: symlinks return `WinError 1314`; NTFS junctions and hard links return `WinError 5`), plus clean Ruff lint and format checks.
+* Known `v2.0.0` limitations: unsigned Windows binary (SmartScreen prompt possible), interactive mouse-click walkthrough inside frozen `FileOrganizer.exe`, elevated NTFS symlink/junction/hard-link tests (14 skipped tests), clean-machine Windows 10/11 VM checks, and intentionally disabled POSIX persistent Undo.

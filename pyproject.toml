@@ -1,3 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "python-file-organizer"
+version = "2.0.0"
+description = "Offline, safety-focused Windows desktop file organizer built with Python and Tkinter."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Rudra Bandekar" },
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.1.1",
+    "pytest-cov==7.1.0",
+    "ruff==0.16.4",
+    "pyinstaller==6.22.2",
+]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["gui", "main", "organizer", "version"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
@@ -5,7 +37,7 @@ python_functions = ["test_*"]
 addopts = "-ra"
 
 [tool.ruff]
-target-version = "py313"
+target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
 
@@ -35,8 +67,17 @@ indent-style = "space"
 line-ending = "auto"
 
 [tool.coverage.run]
-source = ["src/organizer.py"]
+source = ["src"]
 branch = true
+omit = [
+    "tests/*",
+    "artifacts/*",
+    "build/*",
+    "dist/*",
+    ".venv/*",
+    "venv/*",
+    "packaging/*",
+]
 
 [tool.coverage.report]
 show_missing = true

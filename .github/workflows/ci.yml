@@ -4,14 +4,25 @@ on:
   push:
     branches:
       - main
+      - development/v2.0
   pull_request:
     branches:
       - main
+      - development/v2.0
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: Run Tests
+  quality:
+    name: Lint, Format & Diff Checks
     runs-on: windows-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -21,12 +32,140 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
 
       - name: Upgrade pip
         run: python -m pip install --upgrade pip
 
-      - name: Install test dependencies
-        run: python -m pip install pytest
+      - name: Install declared dev dependencies
+        shell: pwsh
+        run: |
+          python -c "import pathlib, subprocess, sys, tomllib; deps = tomllib.loads(pathlib.Path('pyproject.toml').read_text('utf-8'))['project']['optional-dependencies']['dev']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
 
-      - name: Run test suite
-        run: python -m pytest
+      - name: Check linting with Ruff
+        run: python -m ruff check .
+
+      - name: Check formatting with Ruff
+        run: python -m ruff format --check .
+
+      - name: Check whitespace and conflict markers
+        run: git diff --check
+
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install declared dev dependencies
+        shell: pwsh
+        run: |
+          python -c "import pathlib, subprocess, sys, tomllib; deps = tomllib.loads(pathlib.Path('pyproject.toml').read_text('utf-8'))['project']['optional-dependencies']['dev']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
+
+      - name: Run full test suite (Python 3.11 / 3.12)
+        if: matrix.python-version != '3.13'
+        run: python -m pytest -p no:cacheprovider -ra
+
+      - name: Run full test suite with branch coverage (Python 3.13)
+        if: matrix.python-version == '3.13'
+        run: python -m pytest -p no:cacheprovider --cov --cov-branch --cov-report=term-missing -ra
+
+  package:
+    name: Validate Windows Packaging (PyInstaller)
+    runs-on: windows-latest
+    needs: [quality, test]
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install declared dev dependencies
+        shell: pwsh
+        run: |
+          python -c "import pathlib, subprocess, sys, tomllib; deps = tomllib.loads(pathlib.Path('pyproject.toml').read_text('utf-8'))['project']['optional-dependencies']['dev']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
+
+      - name: Build isolated Windows onedir package
+        shell: pwsh
+        run: |
+          $distDir = Join-Path $env:RUNNER_TEMP "pfo-ci\dist"
+          $workDir = Join-Path $env:RUNNER_TEMP "pfo-ci\work"
+          python -m PyInstaller --noconfirm --clean --distpath $distDir --workpath $workDir "FileOrganizer.spec"
+
+      - name: Validate executable layout, PE metadata, and icon
+        shell: pwsh
+        run: |
+          $bundleDir = Join-Path $env:RUNNER_TEMP "pfo-ci\dist\FileOrganizer"
+          $exePath = Join-Path $bundleDir "FileOrganizer.exe"
+          $internalDir = Join-Path $bundleDir "_internal"
+
+          if (-not (Test-Path -Path $exePath -PathType Leaf)) {
+            throw "Missing executable: $exePath"
+          }
+          if (-not (Test-Path -Path $internalDir -PathType Container)) {
+            throw "Missing _internal directory: $internalDir"
+          }
+          $exeInfo = Get-Item -Path $exePath
+          if ($exeInfo.Length -le 0) {
+            throw "Executable is empty: $exePath"
+          }
+
+          $expectedVersion = python -c "import sys; sys.path.insert(0, 'src'); from version import __version__; print(__version__)"
+          $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exePath)
+          if ($vi.FileVersion -ne $expectedVersion) {
+            throw "FileVersion mismatch: expected '$expectedVersion', got '$($vi.FileVersion)'"
+          }
+          if ($vi.ProductVersion -ne $expectedVersion) {
+            throw "ProductVersion mismatch: expected '$expectedVersion', got '$($vi.ProductVersion)'"
+          }
+          if ($vi.OriginalFilename -ne "FileOrganizer.exe") {
+            throw "OriginalFilename mismatch: got '$($vi.OriginalFilename)'"
+          }
+
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
+          if ($null -eq $icon) {
+            throw "Failed to extract embedded application icon from $exePath"
+          }
+          $iconSize = "$($icon.Width)x$($icon.Height)"
+          $icon.Dispose()
+
+          $fileCount = (Get-ChildItem -Path $bundleDir -Recurse -File).Count
+          $totalBytes = (Get-ChildItem -Path $bundleDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          Write-Output "EXE_BYTES=$($exeInfo.Length) FILE_COUNT=$fileCount TOTAL_BYTES=$totalBytes VERSION=$($vi.FileVersion) RAW=$($vi.FileVersionRaw) ICON=$iconSize"
+
+      - name: Upload CI validation artifact (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: FileOrganizer-ci-windows-onedir
+          path: ${{ runner.temp }}/pfo-ci/dist/FileOrganizer
+          if-no-files-found: error
+          retention-days: 14

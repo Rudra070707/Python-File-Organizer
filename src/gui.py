@@ -1,12 +1,21 @@
+import contextlib
 import queue
 import threading
 import tkinter as tk
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
 if __package__:
     from .organizer import (
+        CATEGORY_ORDER,
+        _entry_exists_strict,
+        _is_link_or_junction,
+        _record_paths,
+        _resolve_restore_boundary,
+        _UnsafeCategoryPathError,
+        _validate_directory_chain,
         get_category,
         get_files,
         organize_folder,
@@ -14,6 +23,13 @@ if __package__:
     )
 else:
     from organizer import (
+        CATEGORY_ORDER,
+        _entry_exists_strict,
+        _is_link_or_junction,
+        _record_paths,
+        _resolve_restore_boundary,
+        _UnsafeCategoryPathError,
+        _validate_directory_chain,
         get_category,
         get_files,
         organize_folder,
@@ -76,15 +92,7 @@ class FileOrganizerApp:
     # CATEGORIES
     # ================================================================
 
-    CATEGORY_ORDER = [
-        "Images",
-        "Documents",
-        "Videos",
-        "Music",
-        "Archives",
-        "Programs",
-        "Others",
-    ]
+    CATEGORY_ORDER = list(CATEGORY_ORDER)
 
     CATEGORY_ICONS = {
         "Images": "▣",
@@ -115,17 +123,20 @@ class FileOrganizerApp:
 
         self.selected_folder = None
         self.last_operation = None
+        self.last_operation_root = None
         self.is_busy = False
 
         self.operation_queue = queue.Queue()
         self.operation_thread = None
         self.operation_name = None
+        self._poll_job = None
+        self._current_result_font_size = 10
 
         self.configure_window()
         self.create_widgets()
         self.bind_shortcuts()
 
-        self.root.after(
+        self._poll_job = self.root.after(
             self.OPERATION_POLL_INTERVAL,
             self.process_operation_queue,
         )
@@ -168,13 +179,11 @@ class FileOrganizerApp:
         if event.widget is not self.root:
             return
 
-        width = event.width
-
         if hasattr(self, "result_text"):
-            if width < 1000:
-                self.result_text.config(font=("Consolas", 9))
-            else:
-                self.result_text.config(font=("Consolas", 10))
+            font_size = 9 if event.width < 1000 else 10
+            if font_size != self._current_result_font_size:
+                self._current_result_font_size = font_size
+                self.result_text.config(font=("Consolas", font_size))
 
     # ================================================================
     # MAIN UI
@@ -456,6 +465,7 @@ class FileOrganizerApp:
             fg=self.COLORS["white"],
             activebackground=self.COLORS["blue_hover"],
             activeforeground=self.COLORS["white"],
+            disabledforeground=self.COLORS["text_muted"],
         )
 
         self.browse_button.pack(
@@ -821,25 +831,16 @@ class FileOrganizerApp:
     # ================================================================
 
     def bind_shortcuts(self):
-        self.root.bind(
-            "<Control-o>",
-            self._shortcut_browse,
-        )
+        self.root.bind("<Control-o>", self._shortcut_browse)
+        self.root.bind("<Control-O>", self._shortcut_browse)
 
-        self.root.bind(
-            "<Control-p>",
-            self._shortcut_preview,
-        )
+        self.root.bind("<Control-p>", self._shortcut_preview)
+        self.root.bind("<Control-P>", self._shortcut_preview)
 
-        self.root.bind(
-            "<Control-z>",
-            self._shortcut_undo,
-        )
+        self.root.bind("<Control-z>", self._shortcut_undo)
+        self.root.bind("<Control-Z>", self._shortcut_undo)
 
-        self.root.bind(
-            "<Escape>",
-            self._shortcut_clear,
-        )
+        self.root.bind("<Escape>", self._shortcut_clear)
 
     def _shortcut_browse(self, event):
         self.select_folder()
@@ -961,7 +962,7 @@ class FileOrganizerApp:
 
         try:
             exists = folder.exists()
-            is_dir = folder.is_dir()
+            is_dir = folder.is_dir() if exists else False
         except OSError as error:
             messagebox.showerror(
                 "Folder Error", f"Could not access the selected folder.\n\n{error}"
@@ -974,6 +975,7 @@ class FileOrganizerApp:
 
             self.selected_folder = None
             self.last_operation = None
+            self.last_operation_root = None
 
             self.set_folder_entry("")
             self.update_button_states()
@@ -985,6 +987,7 @@ class FileOrganizerApp:
 
             self.selected_folder = None
             self.last_operation = None
+            self.last_operation_root = None
 
             self.set_folder_entry("")
             self.update_button_states()
@@ -997,72 +1000,22 @@ class FileOrganizerApp:
     # BUTTON STATES
     # ================================================================
 
+    def _set_button_state(self, button, enabled, enabled_bg):
+        button.config(
+            state=(tk.NORMAL if enabled else tk.DISABLED),
+            bg=(enabled_bg if enabled else self.COLORS["panel"]),
+        )
+
     def update_button_states(self):
-        has_folder = bool(self.selected_folder)
+        idle = not self.is_busy
+        has_folder = bool(self.selected_folder) and idle
+        has_undo = bool(self.last_operation) and idle
 
-        has_undo = bool(self.last_operation)
-
-        if self.is_busy:
-            self.preview_button.config(state=tk.DISABLED, bg=self.COLORS["panel"])
-
-            self.organize_button.config(state=tk.DISABLED, bg=self.COLORS["panel"])
-
-            self.undo_button.config(state=tk.DISABLED, bg=self.COLORS["panel"])
-
-            self.clear_button.config(state=tk.DISABLED, bg=self.COLORS["panel"])
-
-            self.browse_button.config(state=tk.DISABLED, bg=self.COLORS["panel"])
-
-            return
-
-        # ------------------------------------------------------------
-        # PREVIEW
-        # ------------------------------------------------------------
-
-        self.preview_button.config(state=(tk.NORMAL if has_folder else tk.DISABLED))
-
-        # ------------------------------------------------------------
-        # ORGANIZE
-        # ------------------------------------------------------------
-
-        self.organize_button.config(state=(tk.NORMAL if has_folder else tk.DISABLED))
-
-        # ------------------------------------------------------------
-        # UNDO
-        # ------------------------------------------------------------
-
-        self.undo_button.config(state=(tk.NORMAL if has_undo else tk.DISABLED))
-
-        # ------------------------------------------------------------
-        # CLEAR
-        # ------------------------------------------------------------
-
-        self.clear_button.config(state=tk.NORMAL)
-
-        # ------------------------------------------------------------
-        # BROWSE
-        # ------------------------------------------------------------
-
-        self.browse_button.config(state=tk.NORMAL)
-
-        # ------------------------------------------------------------
-        # COLORS
-        # ------------------------------------------------------------
-
-        if has_folder:
-            self.preview_button.config(bg=self.COLORS["panel_light"])
-
-            self.organize_button.config(bg=self.COLORS["green_dark"])
-
-        else:
-            self.preview_button.config(bg=self.COLORS["panel"])
-
-            self.organize_button.config(bg=self.COLORS["panel"])
-
-        if has_undo:
-            self.undo_button.config(bg=self.COLORS["panel_light"])
-        else:
-            self.undo_button.config(bg=self.COLORS["panel"])
+        self._set_button_state(self.browse_button, idle, self.COLORS["blue"])
+        self._set_button_state(self.clear_button, idle, self.COLORS["panel_light"])
+        self._set_button_state(self.preview_button, has_folder, self.COLORS["panel_light"])
+        self._set_button_state(self.organize_button, has_folder, self.COLORS["green_dark"])
+        self._set_button_state(self.undo_button, has_undo, self.COLORS["panel_light"])
 
     # ================================================================
     # CATEGORY HELPERS
@@ -1167,20 +1120,29 @@ class FileOrganizerApp:
             while True:
                 result_type, operation_name, result = self.operation_queue.get_nowait()
 
-                self.handle_operation_result(
-                    result_type,
-                    operation_name,
-                    result,
-                )
+                try:
+                    self.handle_operation_result(
+                        result_type,
+                        operation_name,
+                        result,
+                    )
+                except tk.TclError:
+                    self._poll_job = None
+                    return
 
         except queue.Empty:
             pass
 
-        if self.root.winfo_exists():
-            self.root.after(
-                self.OPERATION_POLL_INTERVAL,
-                self.process_operation_queue,
-            )
+        try:
+            if self.root.winfo_exists():
+                self._poll_job = self.root.after(
+                    self.OPERATION_POLL_INTERVAL,
+                    self.process_operation_queue,
+                )
+            else:
+                self._poll_job = None
+        except tk.TclError:
+            self._poll_job = None
 
     def handle_operation_result(
         self,
@@ -1423,15 +1385,23 @@ class FileOrganizerApp:
         result,
     ):
         if result["status"] == "empty":
-            self.last_operation = None
+            if self.last_operation:
+                self.show_message(
+                    "NOTHING TO ORGANIZE\n\n"
+                    "No regular files were found directly "
+                    "inside the selected folder.\n\n"
+                    "Your previous Undo history has been preserved."
+                )
 
-            self.show_message(
-                "NOTHING TO ORGANIZE\n\n"
-                "No regular files were found directly "
-                "inside the selected folder."
-            )
+                self.set_status("No files were found • Previous Undo history preserved")
+            else:
+                self.show_message(
+                    "NOTHING TO ORGANIZE\n\n"
+                    "No regular files were found directly "
+                    "inside the selected folder."
+                )
 
-            self.set_status("No files were found to organize.")
+                self.set_status("No files were found to organize.")
 
             self.update_button_states()
 
@@ -1481,17 +1451,27 @@ class FileOrganizerApp:
         moved_files,
     ):
         if not moved_files:
-            self.last_operation = None
+            if self.last_operation:
+                self.show_message(
+                    "NOTHING TO ORGANIZE\n\n"
+                    "No files were moved from the selected folder.\n\n"
+                    "Your previous Undo history has been preserved."
+                )
 
-            self.show_message("NOTHING TO ORGANIZE\n\nNo files were found in the selected folder.")
+                self.set_status("No files were moved • Previous Undo history preserved")
+            else:
+                self.show_message(
+                    "NOTHING TO ORGANIZE\n\nNo files were found in the selected folder."
+                )
 
-            self.set_status("No files were found to organize.")
+                self.set_status("No files were found to organize.")
 
             self.update_button_states()
 
             return
 
         self.last_operation = moved_files
+        self.last_operation_root = self.selected_folder
 
         summary = self.create_organization_summary(moved_files)
 
@@ -1559,14 +1539,14 @@ class FileOrganizerApp:
             source = item.get("source")
             destination = item.get("destination")
 
-            filename = source.name if source is not None else "Unknown file"
+            filename = Path(source).name if source is not None else "Unknown file"
 
             lines.append(f"{icon} {self.format_filename(filename)}")
 
             lines.append(f"    └─ {category}")
 
             if destination is not None:
-                lines.append(f"       → {destination.name}")
+                lines.append(f"       → {Path(destination).name}")
 
             lines.append("")
 
@@ -1591,7 +1571,7 @@ class FileOrganizerApp:
         for item in restored_files:
             source = item.get("source")
 
-            filename = source.name if source is not None else "Unknown file"
+            filename = Path(source).name if source is not None else "Unknown file"
 
             lines.append(f"↶ {self.format_filename(filename)}")
 
@@ -1632,25 +1612,78 @@ class FileOrganizerApp:
             return
 
         operation = list(self.last_operation)
+        operation_root = getattr(self, "last_operation_root", None)
 
-        self.run_background_operation("Undo", self._perform_undo, operation)
+        self.run_background_operation("Undo", self._perform_undo, operation, operation_root)
 
-    def get_remaining_undo_items(self, operation):
+    def get_remaining_undo_items(self, operation, root=None):
         """
-        Return only files that still appear to need restoration.
+        Return files that still need restoration or could not be inspected.
 
-        A file remains pending when its destination still exists
-        and its original source does not exist.
+        Safety rules:
+            - Invalid/malformed records are dropped.
+            - The selected root (explicit or inferred non-anchor boundary) may
+              itself be a symlink or junction; if the root is missing,
+              inaccessible, or fails validation, records are preserved rather
+              than silently discarded.
+            - Confirmed symlink/junction entries or descendant parent
+              directories below the boundary are dropped.
+            - Confirmed missing destinations or occupied sources are dropped.
+            - Transient ``OSError`` failures preserve the record so the user can
+              retry later; ``undo_organization()`` still fails closed on retry.
         """
+        effective_root = root if root is not None else getattr(self, "last_operation_root", None)
+        normalized_root = Path(effective_root) if effective_root is not None else None
 
         remaining = []
 
         for item in operation:
-            source = Path(item["source"])
+            if not isinstance(item, Mapping):
+                continue
 
-            destination = Path(item["destination"])
+            paths = _record_paths(item)
+            if paths is None:
+                continue
 
-            if destination.exists() and not source.exists():
+            source, destination = paths
+
+            try:
+                boundary, _is_explicit = _resolve_restore_boundary(
+                    source,
+                    destination,
+                    root=normalized_root,
+                )
+                if boundary is not None and (not boundary.exists() or not boundary.is_dir()):
+                    remaining.append(item)
+                    continue
+            except OSError:
+                remaining.append(item)
+                continue
+
+            try:
+                _validate_directory_chain(
+                    destination.parent,
+                    stop_at=boundary,
+                    allow_missing=False,
+                    include_stop=False,
+                )
+                _validate_directory_chain(
+                    source.parent,
+                    stop_at=boundary,
+                    allow_missing=True,
+                    include_stop=False,
+                )
+                destination_is_safe_file = (
+                    not _is_link_or_junction(destination) and destination.is_file()
+                )
+                source_occupied = _entry_exists_strict(source)
+            except (FileNotFoundError, NotADirectoryError, _UnsafeCategoryPathError):
+                continue
+            except OSError:
+                remaining.append(item)
+                continue
+
+            if destination_is_safe_file and not source_occupied:
                 remaining.append(item)
 
         return remaining
@@ -1672,10 +1705,11 @@ class FileOrganizerApp:
                     "The Undo operation remains available."
                 )
 
-                self.set_status(f"Undo incomplete • {len(remaining)} file(s) remain")
+                self.set_status(f"Undo incomplete • {len(remaining):,} file(s) remain")
 
             else:
                 self.last_operation = None
+                self.last_operation_root = None
 
                 self.show_message("NOTHING WAS RESTORED\n\nNo files could be restored.")
 
@@ -1718,6 +1752,7 @@ class FileOrganizerApp:
 
         else:
             self.last_operation = None
+            self.last_operation_root = None
 
             self.set_status(f"Undo complete • {len(restored_files):,} file(s) restored")
 
@@ -1727,8 +1762,8 @@ class FileOrganizerApp:
 
         self.update_button_states()
 
-    def _perform_undo(self, operation):
-        restored_files = undo_organization(operation)
+    def _perform_undo(self, operation, operation_root=None):
+        restored_files = undo_organization(operation, root=operation_root)
 
         return operation, restored_files
 
@@ -1766,9 +1801,24 @@ class FileOrganizerApp:
         # New folder invalidates previous undo history.
         # ------------------------------------------------------------
 
+        if self.last_operation:
+            confirmation = messagebox.askyesno(
+                "Discard Undo History",
+                (
+                    "An organization operation can still be undone.\n\n"
+                    "Selecting a folder will discard the Undo history.\n\n"
+                    "The files themselves will NOT be restored automatically.\n\n"
+                    "Continue?"
+                ),
+            )
+
+            if not confirmation:
+                return
+
         self.selected_folder = str(selected_path)
 
         self.last_operation = None
+        self.last_operation_root = None
 
         self.set_folder_entry(self.selected_folder)
 
@@ -1808,6 +1858,7 @@ class FileOrganizerApp:
 
         self.selected_folder = None
         self.last_operation = None
+        self.last_operation_root = None
 
         self.set_folder_entry("")
 
@@ -1849,6 +1900,11 @@ class FileOrganizerApp:
             if not confirmation:
                 return
 
+        if self._poll_job is not None:
+            with contextlib.suppress(tk.TclError):
+                self.root.after_cancel(self._poll_job)
+            self._poll_job = None
+
         self.root.destroy()
 
 
@@ -1858,13 +1914,13 @@ class FileOrganizerApp:
 
 
 def start_app():
-    """Create and start the File Organizer application."""
+    """Create and start the File Organizer v2.0 application."""
+    if __package__:
+        from .presentation import start_v2_app
+    else:
+        from presentation import start_v2_app
 
-    root = tk.Tk()
-
-    FileOrganizerApp(root)
-
-    root.mainloop()
+    start_v2_app()
 
 
 # ====================================================================
