@@ -58,32 +58,55 @@ It is designed to be **simple, offline, dependency-free at runtime, and safe aga
 
 ## Download
 
-### Windows
+### Windows (`v2.0.0` — Latest Release)
 
-The latest stable Windows release is:
+Download the standalone Windows package from the verified GitHub Releases page:
 
-**File Organizer v1.0.0**
+* **Repository:** https://github.com/Rudra070707/Python-File-Organizer
+* **Release page:** https://github.com/Rudra070707/Python-File-Organizer/releases/tag/v2.0.0
+* **Release archive:** `FileOrganizer-v2.0.0-Windows.zip` (`11,624,266` bytes)
+* **Checksum manifest:** `SHA256SUMS.txt`
+* **ZIP SHA-256:** `a3bc8ed3a7c6f67f495268511e84abea1f383d7ab7c7e56f4acde30e96dbbf09`
+* **Executable SHA-256:** `f4951fd0b0dda0d1143d68394c84bec85d10eae0185816691c6fd69437fde575`
 
-Download the Windows ZIP package from the project's **GitHub Releases** page.
+*(Historical release: `FileOrganizer-v1.0.0-Windows.zip` remains available on the [v1.0.0 release page](https://github.com/Rudra070707/Python-File-Organizer/releases/tag/v1.0.0).)*
 
-Release package:
+### Installation & First Launch
 
-```text
-FileOrganizer-v1.0.0-Windows.zip
-```
+1. Download `FileOrganizer-v2.0.0-Windows.zip` and `SHA256SUMS.txt` from the release page above.
+2. Verify the archive checksum in PowerShell:
 
-### Installation
+   ```powershell
+   Get-FileHash -Path .\FileOrganizer-v2.0.0-Windows.zip -Algorithm SHA256
+   ```
 
-1. Download `FileOrganizer-v1.0.0-Windows.zip`.
-2. Extract the ZIP file.
-3. Open the extracted `FileOrganizer` folder.
-4. Run:
+   Confirm it matches `a3bc8ed3a7c6f67f495268511e84abea1f383d7ab7c7e56f4acde30e96dbbf09`.
+3. Extract the entire ZIP archive (keep `_internal\` alongside `FileOrganizer.exe`).
+4. Open the extracted `FileOrganizer` folder and run:
 
-```text
-FileOrganizer\FileOrganizer.exe
-```
+   ```text
+   FileOrganizer\FileOrganizer.exe
+   ```
 
-No Python installation is required for the standalone Windows release.
+5. **SmartScreen notice:** `FileOrganizer.exe` is currently **unsigned**. Windows Defender SmartScreen may display an "Unknown publisher" warning on first launch — only proceed after verifying the download source and SHA-256 checksum above.
+6. No global Python installation is required for the standalone Windows release. On first launch, user data (settings, rules, profiles, history, logs) is stored under `%LOCALAPPDATA%\FileOrganizer\`.
+
+### Quick Troubleshooting
+
+* **Missing DLL / Tcl error:** Ensure you extracted the complete ZIP and did not move `FileOrganizer.exe` outside its folder (it requires `_internal\`).
+* **"Already Running" dialog:** Windows single-instance protection prevents two processes from modifying the same `%LOCALAPPDATA%\FileOrganizer\` data directory. Close the existing window first.
+* **Recovery banner on startup:** Do not delete `history.undo_journal.json`; review the warning notice before retrying persistent Undo.
+
+---
+
+## Documentation & Handover Guides
+
+* [Duplicate Finder Guide](docs/DUPLICATE_FINDER.md)
+* [Portfolio Showcase](docs/PORTFOLIO_SHOWCASE.md)
+* [Resume Project Entry](docs/RESUME_PROJECT_ENTRY.md)
+* [Project Handover Guide](docs/PROJECT_HANDOVER.md)
+* [Security Policy](SECURITY.md)
+* [Third-Party Notices](packaging/THIRD_PARTY_NOTICES.txt)
 
 ---
 
@@ -453,12 +476,13 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-### Current Test Status (`development/v2.0`)
+### Current Test Status (`v2.0.0`)
 
-* **Full pytest suite (WP6-C9-R1 baseline):** `482 passed, 14 skipped, 524 subtests passed` — **`79%`** overall branch coverage across `src/` (`11,919` statements, `3,498` branches)
+* **Full pytest suite (final closeout verification):** `482 passed, 14 skipped, 524 subtests passed` — **`79%`** overall branch coverage across `src/` (`11,919` statements, `3,498` branches)
   * 14 expected Windows privilege skips (file/dir symlinks return `WinError 1314`; NTFS junctions and hard links return `WinError 5` in restricted environments)
-* **Ruff:** `ruff check .` and `ruff format --check .` pass cleanly (`target-version = "py311"`)
-* **PyInstaller:** `FileOrganizer.spec` (`onedir`, `console=False`, `upx=False`, `assets/icon.ico`, `packaging/version_info.txt`, bundled license/third-party notices)
+  * *(WP7 release-time run saw 2 transient `tcl_findLibrary` skips — `480 passed, 16 skipped` — both subsequently passed when re-run individually, `2 passed in 1.20s`.)*
+* **Ruff:** `ruff check .` and `ruff format --check .` pass cleanly (`target-version = "py311"`, `73` files formatted)
+* **PyInstaller:** `FileOrganizer.spec` (`onedir`, `console=False`, `upx=False`, original 7-frame `assets/icon.ico`, `packaging/version_info.txt` `flags=0x0`, bundled license/third-party notices)
 
 *(The stable `v1.0.0` release passed 28 / 28 automated tests.)*
 
