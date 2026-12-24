@@ -40,12 +40,18 @@ Everyday folders (`Downloads`, desktops, project dumps) quickly accumulate mixed
 - **Static checks:** `ruff check .` (`py311`), `ruff format --check .` (`73` files), and `git diff --check` clean.
 - **Distribution:** `FileOrganizer-v2.0.0-Windows.zip` (`11,624,266` B, `954` files, `testzip()==None`, SHA-256 `a3bc8ed3a7c6f67f495268511e84abea1f383d7ab7c7e56f4acde30e96dbbf09`), zero dev/test/secret leaks, 5/5 bundled license/notice files verified, live smoke-tested with no Python in `PATH`.
 
-## Screenshots
+## Screenshots (`v2.0.0`)
 
-- [Main Window](../assets/screenshots/main-window.png)
-- [Preview](../assets/screenshots/preview.png)
-- [Organized Files](../assets/screenshots/organized-files.png)
-- [Undo](../assets/screenshots/undo.png)
+- [Organize (Light)](../assets/screenshots/v2/v2-organize-light.png)
+- [Organize (Dark)](../assets/screenshots/v2/v2-organize-dark.png)
+- [Storage Analytics (Light)](../assets/screenshots/v2/v2-analytics-light.png)
+- [Duplicate Finder (Dark)](../assets/screenshots/v2/v2-duplicates-dark.png)
+- [History & Undo (Light)](../assets/screenshots/v2/v2-history-light.png)
+- [Organization Profiles (Light)](../assets/screenshots/v2/v2-profiles-light.png)
+- [Custom Rules (Light)](../assets/screenshots/v2/v2-rules-light.png)
+- [Settings (Light)](../assets/screenshots/v2/v2-settings-light.png)
+
+*(Historical `v1.0.0` captures remain in `../assets/screenshots/`.)*
 
 ## Known Limitations
 
