@@ -1,0 +1,45 @@
+Third-Party Notices — Python File Organizer
+============================================
+
+This file lists license notices for Python File Organizer and third-party
+runtime/packaging components distributed in the Windows standalone bundle.
+This document is a factual inventory of bundled components and available
+license files; it does not constitute legal advice.
+
+1. Python File Organizer
+   License: MIT License
+   Copyright (c) 2026 Rudra Bandekar
+   Full text: _internal/LICENSE (distributed with this application)
+
+2. CPython Runtime and Standard Library (including embedded Windows notices)
+   Bundled files: _internal/python313.dll, _internal/base_library.zip, *.pyd,
+                  _internal/tcl86t.dll, _internal/tk86t.dll,
+                  _internal/libcrypto-3.dll, _internal/libssl-3.dll,
+                  _internal/zlib1.dll, _internal/libffi-8.dll,
+                  _internal/VCRUNTIME140.dll, _internal/VCRUNTIME140_1.dll
+   Full text: _internal/licenses/python/LICENSE.txt
+   Covers (per CPython's bundled LICENSE.txt):
+     - Python Software Foundation License Version 2 (plus BeOpen, CNRI, 0BSD)
+     - Additional Conditions for Windows binary builds (Microsoft Distributable Code)
+     - bzip2 / libbzip2 1.0.8
+     - Apache License Version 2.0 (OpenSSL)
+     - Tcl/Tk license terms (University of California Regents & contributors)
+   Note: Separate notice files for libffi and zlib are not shipped individually
+         by CPython's Windows binary distribution; confirm redistribution
+         obligations with qualified counsel if required for your use case.
+
+3. Tk 8.6 Data Files
+   Full text: _tk_data/license.terms (bundled inside _internal/)
+
+4. PyInstaller Bootloader
+   Bundled inside: FileOrganizer.exe
+   License: GPLv2-or-later with a special exception allowing use of PyInstaller
+            to build and distribute non-free/other-licensed programs.
+   Full text: _internal/licenses/pyinstaller/COPYING.txt
+
+5. Application Icon (assets/icon.ico)
+   Original project artwork generated programmatically with zero external
+   dependencies by packaging/generate_icon.py (pure Python standard library
+   signed-distance-field rasterizer; 16, 24, 32, 48, 64, 128, and 256 px
+   32-bit RGBA frames).
+   License: MIT License (same as Python File Organizer).

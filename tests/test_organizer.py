@@ -29,10 +29,11 @@ The tests intentionally preserve the existing public API and behavior.
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
 import tempfile
 import unittest
-
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -41,13 +42,26 @@ from src.organizer import (
     COMPOUND_EXTENSIONS,
     EXTENSION_TO_CATEGORY,
     FILE_CATEGORIES,
+    _cross_volume_move_no_clobber,
+    _entry_exists_strict,
+    _get_destination_path,
+    _is_junction,
+    _is_link_or_junction,
     _is_safe_destination_file,
     _is_safe_regular_file,
+    _move_file,
+    _no_clobber_move,
+    _open_source_windows_no_follow,
     _path_exists,
     _record_paths,
+    _resolve_restore_boundary,
     _rollback_moves,
     _safe_category_directory,
     _split_filename,
+    _unlink_if_same_file,
+    _UnsafeCategoryPathError,
+    _validate_directory_chain,
+    _validate_folder,
     get_category,
     get_files,
     get_unique_path,
@@ -408,7 +422,7 @@ class TestGetFiles(unittest.TestCase):
 
             with (
                 patch(
-                    "src.organizer.Path.iterdir",
+                    "src.core.safe_fs.Path.iterdir",
                     side_effect=PermissionError("Permission denied"),
                 ),
                 self.assertRaises(PermissionError),
@@ -421,7 +435,7 @@ class TestGetFiles(unittest.TestCase):
 
             with (
                 patch(
-                    "src.organizer.Path.iterdir",
+                    "src.core.safe_fs.Path.iterdir",
                     side_effect=OSError("Filesystem failure"),
                 ),
                 self.assertRaises(OSError) as context,
@@ -653,6 +667,7 @@ class TestGetUniquePath(unittest.TestCase):
                 folder / "backup.tar_1.gz",
             )
 
+
 # ============================================================================
 # FILENAME SPLITTING TESTS
 # ============================================================================
@@ -694,6 +709,8 @@ class TestSplitFilename(unittest.TestCase):
             _split_filename("report.final.pdf"),
             ("report.final", ".pdf"),
         )
+
+
 # ============================================================================
 # ORGANIZATION TESTS
 # ============================================================================
@@ -909,7 +926,7 @@ class TestOrganizeFolder(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            original_move = shutil.move
+            original_move = _no_clobber_move
             call_count = 0
 
             def failing_move(
@@ -930,7 +947,7 @@ class TestOrganizeFolder(unittest.TestCase):
 
             with (
                 patch(
-                    "src.organizer.shutil.move",
+                    "src.core.safe_fs._no_clobber_move",
                     side_effect=failing_move,
                 ),
                 self.assertRaises(OSError),
@@ -950,6 +967,7 @@ class TestOrganizeFolder(unittest.TestCase):
                 second_file.read_text(encoding="utf-8"),
                 "second",
             )
+
     def test_rollback_skips_invalid_history_entry(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -972,9 +990,7 @@ class TestOrganizeFolder(unittest.TestCase):
 
             _rollback_moves(moved_files)
 
-            self.assertTrue(
-                destination.exists()
-            )
+            self.assertTrue(destination.exists())
 
     def test_rollback_skips_symbolic_destination(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1005,6 +1021,7 @@ class TestOrganizeFolder(unittest.TestCase):
 
             self.assertTrue(destination.is_symlink())
             self.assertFalse(source.exists())
+
     def test_organize_move_failure_on_first_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -1014,7 +1031,7 @@ class TestOrganizeFolder(unittest.TestCase):
 
             with (
                 patch(
-                    "src.organizer.shutil.move",
+                    "src.core.safe_fs._no_clobber_move",
                     side_effect=OSError("Simulated failure"),
                 ),
                 self.assertRaises(OSError),
@@ -1032,7 +1049,7 @@ class TestOrganizeFolder(unittest.TestCase):
 
             with (
                 patch(
-                    "src.organizer.shutil.move",
+                    "src.core.safe_fs._no_clobber_move",
                     side_effect=shutil.Error("Simulated shutil failure"),
                 ),
                 self.assertRaises(shutil.Error),
@@ -1134,8 +1151,6 @@ class TestOrganizeFolder(unittest.TestCase):
                 }
             ]
 
-
-
             _rollback_moves(moved_files)
 
             self.assertFalse(source.exists())
@@ -1166,8 +1181,6 @@ class TestOrganizeFolder(unittest.TestCase):
                     "category": "Documents",
                 }
             ]
-
-
 
             _rollback_moves(moved_files)
 
@@ -1201,10 +1214,8 @@ class TestOrganizeFolder(unittest.TestCase):
                 }
             ]
 
-
-
             with patch(
-                "src.organizer.shutil.move",
+                "src.core.safe_fs._no_clobber_move",
                 side_effect=OSError("Rollback failure"),
             ):
                 _rollback_moves(moved_files)
@@ -1215,7 +1226,7 @@ class TestOrganizeFolder(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
 
-            source = folder / "rÃ©sumÃ©.pdf"
+            source = folder / "résumé.pdf"
             source.write_text(
                 "Unicode filename test.",
                 encoding="utf-8",
@@ -1228,7 +1239,7 @@ class TestOrganizeFolder(unittest.TestCase):
                 1,
             )
 
-            destination = folder / "Documents" / "rÃ©sumÃ©.pdf"
+            destination = folder / "Documents" / "résumé.pdf"
 
             self.assertTrue(destination.exists())
 
@@ -1377,27 +1388,28 @@ class TestOrganizeFolder(unittest.TestCase):
 
             destination = documents / "document.pdf"
 
-            def create_destination_then_move(
-                source_path,
-                destination_path,
-            ):
-                Path(destination_path).write_text(
-                    "pre-existing",
-                    encoding="utf-8",
-                )
+            def create_destination_after_check(path: Path) -> bool:
+                if path == destination:
+                    destination.write_text(
+                        "pre-existing",
+                        encoding="utf-8",
+                    )
+                return False
 
-                raise OSError(
-                    f"Destination appeared during move: {destination_path}"
-                )
-
-            with patch(
-                "src.organizer.shutil.move",
-                side_effect=create_destination_then_move,
+            with (
+                patch(
+                    "src.core.safe_fs._entry_exists_strict",
+                    side_effect=create_destination_after_check,
+                ),
+                self.assertRaises(FileExistsError),
             ):
-                with self.assertRaises(OSError):
-                    organize_folder(folder)
+                organize_folder(folder)
 
             self.assertTrue(source.exists())
+            self.assertEqual(
+                source.read_text(encoding="utf-8"),
+                "source",
+            )
             self.assertEqual(
                 destination.read_text(encoding="utf-8"),
                 "pre-existing",
@@ -1407,15 +1419,17 @@ class TestOrganizeFolder(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
 
-            with patch(
-                "src.organizer.Path.mkdir",
-                side_effect=OSError("Filesystem failure"),
+            with (
+                patch(
+                    "src.core.safe_fs.Path.mkdir",
+                    side_effect=OSError("Filesystem failure"),
+                ),
+                self.assertRaises(OSError) as context,
             ):
-                with self.assertRaises(OSError) as context:
-                    _safe_category_directory(
-                        folder,
-                        "Documents",
-                    )
+                _safe_category_directory(
+                    folder,
+                    "Documents",
+                )
 
             self.assertIn(
                 "Could not create category directory",
@@ -1435,6 +1449,7 @@ class TestOrganizeFolder(unittest.TestCase):
                 "Others",
             ],
         )
+
     def test_get_unique_path_treats_broken_symlink_as_collision(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -1456,6 +1471,7 @@ class TestOrganizeFolder(unittest.TestCase):
                 result,
                 folder / "photo_2.jpg",
             )
+
     def test_organize_rejects_broken_category_symlink(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -1478,6 +1494,7 @@ class TestOrganizeFolder(unittest.TestCase):
                 organize_folder(folder)
 
             self.assertTrue(source.exists())
+
     def test_organize_hidden_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -1499,6 +1516,7 @@ class TestOrganizeFolder(unittest.TestCase):
 
             self.assertTrue(destination.exists())
             self.assertFalse(source.exists())
+
     def test_organize_compound_archive(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -1523,6 +1541,7 @@ class TestOrganizeFolder(unittest.TestCase):
                 destination.read_text(encoding="utf-8"),
                 "archive test",
             )
+
     def test_organize_file_without_extension(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -1544,6 +1563,8 @@ class TestOrganizeFolder(unittest.TestCase):
 
             self.assertTrue(destination.exists())
             self.assertFalse(source.exists())
+
+
 # ============================================================================
 # UNDO TESTS
 # ============================================================================
@@ -1752,7 +1773,7 @@ class TestUndoOrganization(unittest.TestCase):
             ]
 
             with patch(
-                "src.organizer.Path.mkdir",
+                "src.core.safe_fs.Path.mkdir",
                 side_effect=PermissionError("Permission denied"),
             ):
                 restored_files = undo_organization(moved_files)
@@ -1816,7 +1837,7 @@ class TestUndoOrganization(unittest.TestCase):
             ]
 
             with patch(
-                "src.organizer.shutil.move",
+                "src.core.safe_fs._no_clobber_move",
                 side_effect=OSError("Simulated undo failure"),
             ):
                 restored_files = undo_organization(moved_files)
@@ -1850,7 +1871,7 @@ class TestUndoOrganization(unittest.TestCase):
             ]
 
             with patch(
-                "src.organizer.shutil.move",
+                "src.core.safe_fs._no_clobber_move",
                 side_effect=shutil.Error("Simulated shutil failure"),
             ):
                 restored_files = undo_organization(moved_files)
@@ -1992,6 +2013,7 @@ class TestUndoOrganization(unittest.TestCase):
             )
 
             self.assertTrue(destination.exists())
+
     def test_undo_skips_broken_symbolic_source(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -2027,6 +2049,7 @@ class TestUndoOrganization(unittest.TestCase):
 
             self.assertTrue(source.is_symlink())
             self.assertTrue(destination.exists())
+
     def test_undo_skips_non_mapping_history_entries(self):
         restored_files = undo_organization(
             [
@@ -2042,6 +2065,7 @@ class TestUndoOrganization(unittest.TestCase):
             restored_files,
             [],
         )
+
     def test_undo_restores_valid_entries_and_skips_invalid_entries(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -2069,9 +2093,12 @@ class TestUndoOrganization(unittest.TestCase):
             )
 
             self.assertTrue(source.exists())
+
+
 # ============================================================================
 # MOVE RECORD TESTS
 # ============================================================================
+
 
 class TestRecordPaths(unittest.TestCase):
     """Tests for safe extraction of source/destination paths."""
@@ -2167,14 +2194,10 @@ class TestRecordPaths(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_empty_mapping_returns_none(self):
-        self.assertIsNone(
-            _record_paths({})
-        )
+        self.assertIsNone(_record_paths({}))
 
     def test_invalid_mapping_type_returns_none(self):
-        self.assertIsNone(
-            _record_paths(None)
-        )
+        self.assertIsNone(_record_paths(None))
 
     def test_extra_fields_are_ignored(self):
         source = Path("source.txt")
@@ -2193,9 +2216,12 @@ class TestRecordPaths(unittest.TestCase):
             result,
             (source, destination),
         )
+
+
 # ============================================================================
 # PUBLIC CONSTANT TESTS
 # ============================================================================
+
 
 class TestPublicConstants(unittest.TestCase):
     def test_category_order_contains_all_categories(self):
@@ -2233,6 +2259,8 @@ class TestPublicConstants(unittest.TestCase):
                     extension=extension,
                 ):
                     self.assertTrue(extension.startswith("."))
+
+
 # ============================================================================
 # SAFETY HELPER TESTS
 # ============================================================================
@@ -2258,14 +2286,14 @@ class TestSafetyHelpers(unittest.TestCase):
         fake_path.is_file.return_value = True
 
         self.assertTrue(_is_safe_regular_file(fake_path))
+
     def test_is_safe_regular_file_rejects_directory(self):
         fake_path = Mock()
         fake_path.is_symlink.return_value = False
         fake_path.is_file.return_value = False
 
-        self.assertFalse(
-            _is_safe_regular_file(fake_path)
-        )
+        self.assertFalse(_is_safe_regular_file(fake_path))
+
     def test_path_exists_returns_true_for_existing_path(self):
         fake_path = Mock()
         fake_path.exists.return_value = True
@@ -2285,26 +2313,21 @@ class TestSafetyHelpers(unittest.TestCase):
         fake_path.exists.side_effect = OSError("Filesystem failure")
 
         self.assertFalse(_path_exists(fake_path))
-        
+
     def test_path_exists_returns_false_for_missing_path(self):
         fake_path = Mock()
         fake_path.exists.return_value = False
         fake_path.is_symlink.return_value = False
 
-        self.assertFalse(
-            _path_exists(fake_path)
-        )
+        self.assertFalse(_path_exists(fake_path))
 
     def test_path_exists_returns_false_when_symlink_check_fails(self):
         fake_path = Mock()
         fake_path.exists.return_value = False
-        fake_path.is_symlink.side_effect = OSError(
-            "Filesystem failure"
-        )
+        fake_path.is_symlink.side_effect = OSError("Filesystem failure")
 
-        self.assertFalse(
-            _path_exists(fake_path)
-        )
+        self.assertFalse(_path_exists(fake_path))
+
     def test_is_safe_destination_file_rejects_symbolic_link(self):
         fake_path = Mock()
         fake_path.is_symlink.return_value = True
@@ -2324,14 +2347,14 @@ class TestSafetyHelpers(unittest.TestCase):
         fake_path.is_file.return_value = True
 
         self.assertTrue(_is_safe_destination_file(fake_path))
+
     def test_is_safe_destination_file_rejects_directory(self):
         fake_path = Mock()
         fake_path.is_symlink.return_value = False
         fake_path.is_file.return_value = False
 
-        self.assertFalse(
-            _is_safe_destination_file(fake_path)
-        )
+        self.assertFalse(_is_safe_destination_file(fake_path))
+
     def test_safe_category_directory_creates_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
@@ -2364,29 +2387,33 @@ class TestSafetyHelpers(unittest.TestCase):
         fake_destination = Mock()
         fake_destination.is_symlink.return_value = True
 
-        with patch(
-            "src.organizer.Path.__truediv__",
-            return_value=fake_destination,
+        with (
+            patch(
+                "src.core.safe_fs.Path.__truediv__",
+                return_value=fake_destination,
+            ),
+            self.assertRaises(OSError),
         ):
-            with self.assertRaises(OSError):
-                _safe_category_directory(
-                    Path("."),
-                    "Documents",
-                )
+            _safe_category_directory(
+                Path("."),
+                "Documents",
+            )
 
     def test_safe_category_directory_handles_permission_error(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
 
-            with patch(
-                "src.organizer.Path.mkdir",
-                side_effect=PermissionError("Permission denied"),
+            with (
+                patch(
+                    "src.core.safe_fs.Path.mkdir",
+                    side_effect=PermissionError("Permission denied"),
+                ),
+                self.assertRaises(PermissionError) as context,
             ):
-                with self.assertRaises(PermissionError) as context:
-                    _safe_category_directory(
-                        folder,
-                        "Documents",
-                    )
+                _safe_category_directory(
+                    folder,
+                    "Documents",
+                )
 
             self.assertIn(
                 "Permission denied while accessing category directory",
@@ -2398,7 +2425,7 @@ class TestSafetyHelpers(unittest.TestCase):
         fake_destination.is_symlink.side_effect = [False, True]
 
         with patch(
-            "src.organizer.Path.__truediv__",
+            "src.core.safe_fs.Path.__truediv__",
             return_value=fake_destination,
         ):
             fake_destination.exists.return_value = False
@@ -2416,15 +2443,1154 @@ class TestSafetyHelpers(unittest.TestCase):
         fake_destination.exists.return_value = False
         fake_destination.is_dir.side_effect = [False, False]
 
-        with patch(
-            "src.organizer.Path.__truediv__",
-            return_value=fake_destination,
+        with (
+            patch(
+                "src.core.safe_fs.Path.__truediv__",
+                return_value=fake_destination,
+            ),
+            self.assertRaises(NotADirectoryError),
         ):
-            with self.assertRaises(NotADirectoryError):
-                _safe_category_directory(
-                    Path("."),
-                    "Documents",
+            _safe_category_directory(
+                Path("."),
+                "Documents",
+            )
+
+    def test_validate_folder_exists_permission_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs.Path.exists",
+                    side_effect=PermissionError("Denied"),
+                ),
+                self.assertRaises(PermissionError) as context,
+            ):
+                _validate_folder(folder)
+            self.assertIn("Permission denied", str(context.exception))
+
+    def test_validate_folder_exists_os_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs.Path.exists",
+                    side_effect=OSError("IO error"),
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                _validate_folder(folder)
+            self.assertIn("Could not inspect the selected folder", str(context.exception))
+
+    def test_validate_folder_is_dir_permission_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs.Path.is_dir",
+                    side_effect=PermissionError("Denied"),
+                ),
+                self.assertRaises(PermissionError) as context,
+            ):
+                _validate_folder(folder)
+            self.assertIn("Permission denied", str(context.exception))
+
+    def test_validate_folder_is_dir_os_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs.Path.is_dir",
+                    side_effect=OSError("IO error"),
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                _validate_folder(folder)
+            self.assertIn("Could not inspect the selected folder", str(context.exception))
+
+    def test_validate_folder_iterdir_permission_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs.Path.iterdir",
+                    side_effect=PermissionError("Denied"),
+                ),
+                self.assertRaises(PermissionError) as context,
+            ):
+                _validate_folder(folder)
+            self.assertIn("Permission denied while reading", str(context.exception))
+
+    def test_validate_folder_iterdir_os_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs.Path.iterdir",
+                    side_effect=OSError("Read failed"),
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                _validate_folder(folder)
+            self.assertIn("Could not read the selected folder", str(context.exception))
+
+    def test_validate_folder_succeeds_for_valid_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            self.assertEqual(_validate_folder(folder), folder)
+
+    def test_is_link_or_junction_detects_symlink(self):
+        fake_path = Mock()
+        fake_path.is_symlink.return_value = True
+        self.assertTrue(_is_link_or_junction(fake_path))
+
+    def test_is_link_or_junction_detects_real_path_junction(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            if hasattr(Path, "is_junction"):
+                with patch("src.core.safe_fs.Path.is_junction", return_value=True):
+                    self.assertTrue(_is_link_or_junction(folder))
+            else:
+                fake_stat = Mock(st_file_attributes=0x400, st_reparse_tag=0xA0000003)
+                with (
+                    patch("src.core.safe_fs.os.name", "nt"),
+                    patch("src.core.safe_fs.os.lstat", return_value=fake_stat),
+                ):
+                    self.assertTrue(_is_link_or_junction(folder))
+
+    def test_is_link_or_junction_returns_false_for_regular_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            self.assertFalse(_is_link_or_junction(folder))
+
+    def test_is_link_or_junction_returns_false_for_non_path_non_symlink(self):
+        fake_path = Mock()
+        fake_path.is_symlink.return_value = False
+        self.assertFalse(_is_link_or_junction(fake_path))
+
+    def test_entry_exists_strict_propagates_os_error(self):
+        fake_path = Mock()
+        fake_path.is_symlink.return_value = False
+        fake_path.exists.side_effect = OSError("Cannot inspect")
+        with self.assertRaises(OSError):
+            _entry_exists_strict(fake_path)
+
+    def test_safe_category_directory_preserves_refusal_message_for_junction(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch("src.core.safe_fs._is_junction", return_value=True),
+                self.assertRaises(OSError) as context,
+            ):
+                _safe_category_directory(folder, "Documents")
+            self.assertIn("Refusing to use symbolic-link or junction", str(context.exception))
+
+    def test_safe_category_directory_rejects_junction_after_creation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch("src.core.safe_fs._is_junction", side_effect=[False, True]),
+                self.assertRaises(OSError) as context,
+            ):
+                _safe_category_directory(folder, "Documents")
+            self.assertIn("Refusing to use symbolic-link or junction", str(context.exception))
+
+    def test_get_unique_path_fails_closed_on_os_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs._entry_exists_strict",
+                    side_effect=OSError("Inspect failed"),
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                get_unique_path(folder, "photo.jpg")
+            self.assertIn("Could not check destination path", str(context.exception))
+
+    def test_get_destination_path_fails_closed_on_os_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with (
+                patch(
+                    "src.core.safe_fs._entry_exists_strict",
+                    side_effect=OSError("Inspect failed"),
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                _get_destination_path(folder, "photo.jpg")
+            self.assertIn("Could not check destination path", str(context.exception))
+
+    def test_move_file_raises_when_source_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            with self.assertRaises(FileNotFoundError):
+                _move_file(folder / "missing.txt", folder / "dest.txt")
+
+    def test_move_file_raises_when_destination_exists(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "a")
+            dest = create_file(folder, "dst.txt", "b")
+            with self.assertRaises(FileExistsError):
+                _move_file(source, dest)
+            self.assertEqual(dest.read_text(encoding="utf-8"), "b")
+
+    def test_move_file_fails_closed_when_destination_inspection_fails(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "a")
+            dest = folder / "dst.txt"
+            with (
+                patch(
+                    "src.core.safe_fs._entry_exists_strict",
+                    side_effect=OSError("Stat failed"),
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                _move_file(source, dest)
+            self.assertIn("Could not check destination path", str(context.exception))
+
+    def test_move_file_wraps_move_file_exists_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "a")
+            dest = folder / "dst.txt"
+            with (
+                patch(
+                    "src.core.safe_fs._no_clobber_move",
+                    side_effect=FileExistsError("Already there"),
+                ),
+                self.assertRaises(FileExistsError) as context,
+            ):
+                _move_file(source, dest)
+            self.assertIn("Already there", str(context.exception))
+
+    def test_move_file_raises_when_source_still_exists_after_move(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "a")
+            dest = folder / "dst.txt"
+            with (
+                patch("src.core.safe_fs._no_clobber_move", return_value=None),
+                self.assertRaises(OSError) as context,
+            ):
+                _move_file(source, dest)
+            self.assertIn("File move did not complete safely", str(context.exception))
+
+    def test_move_file_fails_closed_when_post_move_source_check_fails(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "a")
+            dest = folder / "dst.txt"
+            with (
+                patch("src.core.safe_fs._no_clobber_move", return_value=None),
+                patch(
+                    "src.core.safe_fs._entry_exists_strict",
+                    side_effect=[False, OSError("Post-move check failed")],
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                _move_file(source, dest)
+            self.assertIn("Could not verify file move completed safely", str(context.exception))
+
+    def test_organize_folder_skips_file_that_disappears_after_scan(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            vanished = create_file(folder, "gone.pdf", "x")
+            kept = create_file(folder, "kept.pdf", "y")
+
+            original_is_safe = _is_safe_regular_file
+            calls = {"vanished": 0}
+
+            def mock_is_safe(path: Path) -> bool:
+                if path == vanished:
+                    calls["vanished"] += 1
+                    if calls["vanished"] >= 2:
+                        return False
+                return original_is_safe(path)
+
+            with patch("src.core.safe_fs._is_safe_regular_file", side_effect=mock_is_safe):
+                moved = organize_folder(folder)
+
+            self.assertEqual(len(moved), 1)
+            self.assertEqual(moved[0]["source"], kept)
+            self.assertTrue(vanished.exists())
+
+    def test_organize_folder_scans_directory_once(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            create_file(folder, "a.pdf", "a")
+
+            original_iterdir = Path.iterdir
+            iterdir_calls = 0
+
+            def counting_iterdir(self_path: Path):
+                nonlocal iterdir_calls
+                iterdir_calls += 1
+                return original_iterdir(self_path)
+
+            with patch.object(Path, "iterdir", autospec=True, side_effect=counting_iterdir):
+                organize_folder(folder)
+
+            self.assertEqual(iterdir_calls, 1)
+
+    def test_rollback_skips_non_mapping_entries(self):
+        _rollback_moves([None, "invalid", 123, []])
+
+    def test_rollback_skips_when_source_inspection_fails(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = folder / "doc.pdf"
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "data")
+
+            with patch(
+                "src.core.safe_fs._entry_exists_strict",
+                side_effect=OSError("Inspect failed"),
+            ):
+                _rollback_moves([{"source": source, "destination": destination}])
+
+            self.assertTrue(destination.exists())
+            self.assertFalse(source.exists())
+
+    def test_rollback_skips_when_source_appears_before_move(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = folder / "doc.pdf"
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "data")
+
+            with patch(
+                "src.core.safe_fs._entry_exists_strict",
+                side_effect=[False, True],
+            ):
+                _rollback_moves([{"source": source, "destination": destination}])
+
+            self.assertTrue(destination.exists())
+
+    def test_rollback_skips_when_source_is_mocked_symlink(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = folder / "doc.pdf"
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "data")
+
+            def fake_symlink(self_path: Path) -> bool:
+                return self_path == source
+
+            with patch.object(Path, "is_symlink", autospec=True, side_effect=fake_symlink):
+                _rollback_moves([{"source": source, "destination": destination}])
+
+            self.assertTrue(destination.exists())
+
+    def test_undo_skips_when_source_inspection_fails(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = folder / "doc.pdf"
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "data")
+
+            with patch(
+                "src.core.safe_fs._entry_exists_strict",
+                side_effect=OSError("Inspect failed"),
+            ):
+                restored = undo_organization([{"source": source, "destination": destination}])
+
+            self.assertEqual(restored, [])
+            self.assertTrue(destination.exists())
+
+    def test_undo_skips_when_source_appears_before_move(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = folder / "doc.pdf"
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "data")
+
+            with patch(
+                "src.core.safe_fs._entry_exists_strict",
+                side_effect=[False, True],
+            ):
+                restored = undo_organization([{"source": source, "destination": destination}])
+
+            self.assertEqual(restored, [])
+            self.assertTrue(destination.exists())
+
+    def test_undo_skips_when_source_is_mocked_symlink(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = folder / "doc.pdf"
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "data")
+
+            def fake_symlink(self_path: Path) -> bool:
+                return self_path == source
+
+            with patch.object(Path, "is_symlink", autospec=True, side_effect=fake_symlink):
+                restored = undo_organization([{"source": source, "destination": destination}])
+
+            self.assertEqual(restored, [])
+            self.assertTrue(destination.exists())
+
+    def test_record_paths_rejects_empty_and_whitespace_strings(self):
+        self.assertIsNone(_record_paths({"source": "", "destination": "a.txt"}))
+        self.assertIsNone(_record_paths({"source": "   ", "destination": "a.txt"}))
+        self.assertIsNone(_record_paths({"source": "a.txt", "destination": ""}))
+        self.assertIsNone(_record_paths({"source": "a.txt", "destination": "   "}))
+
+
+# ============================================================================
+# NO-CLOBBER MOVE & PARENT-DIRECTORY SAFETY REGRESSION TESTS
+# ============================================================================
+
+
+class TestNoClobberMoveAndParentSafety(unittest.TestCase):
+    """Regression tests exercising real filesystem no-clobber and parent safety."""
+
+    def test_no_clobber_move_refuses_existing_destination_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "source.txt", "new content")
+            destination = create_file(folder, "dest.txt", "existing content")
+
+            with self.assertRaises(FileExistsError):
+                _no_clobber_move(source, destination)
+
+            self.assertEqual(source.read_text(encoding="utf-8"), "new content")
+            self.assertEqual(destination.read_text(encoding="utf-8"), "existing content")
+
+    def test_no_clobber_move_refuses_existing_destination_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "source.txt", "new content")
+            dest_dir = folder / "dest_dir"
+            dest_dir.mkdir()
+
+            with self.assertRaises(FileExistsError):
+                _no_clobber_move(source, dest_dir)
+
+            self.assertTrue(source.exists())
+            self.assertEqual(source.read_text(encoding="utf-8"), "new content")
+            self.assertEqual(list(dest_dir.iterdir()), [])
+
+    def test_move_file_race_when_destination_directory_appears_after_check(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "report.pdf", "important")
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            target = dest_dir / "report.pdf"
+
+            def create_dir_after_check(path: Path) -> bool:
+                if path == target:
+                    target.mkdir()
+                return False
+
+            with (
+                patch("src.core.safe_fs._entry_exists_strict", side_effect=create_dir_after_check),
+                self.assertRaises(FileExistsError),
+            ):
+                _move_file(source, target)
+
+            self.assertTrue(source.exists())
+            self.assertEqual(source.read_text(encoding="utf-8"), "important")
+            self.assertTrue(target.is_dir())
+            self.assertEqual(list(target.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows file-locking semantics")
+    def test_no_clobber_move_windows_locked_source_stays_intact(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "locked.pdf", "keep me")
+            destination = folder / "dest.pdf"
+
+            with open(source, "rb"), self.assertRaises(PermissionError):
+                _no_clobber_move(source, destination)
+
+            self.assertTrue(source.exists())
+            self.assertEqual(source.read_text(encoding="utf-8"), "keep me")
+            self.assertFalse(destination.exists())
+
+    def test_no_clobber_move_permission_error_does_not_fallback(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "data")
+            destination = folder / "dst.txt"
+
+            with (
+                patch("src.core.safe_fs.os.rename", side_effect=PermissionError("Denied")),
+                patch("src.core.safe_fs._cross_volume_move_no_clobber") as mock_cross,
+                self.assertRaises(PermissionError),
+            ):
+                _no_clobber_move(source, destination)
+
+            mock_cross.assert_not_called()
+            self.assertTrue(source.exists())
+            self.assertFalse(destination.exists())
+
+    def test_simulated_cross_volume_move_succeeds_and_preserves_content(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            payload = "cross-volume payload " * 100
+            source = create_file(folder, "src.bin", payload)
+            destination = folder / "dst.bin"
+
+            with patch(
+                "src.core.safe_fs.os.rename",
+                side_effect=OSError(errno.EXDEV, "Invalid cross-device link"),
+            ):
+                _no_clobber_move(source, destination)
+
+            self.assertFalse(source.exists())
+            self.assertEqual(destination.read_text(encoding="utf-8"), payload)
+
+    def test_cross_volume_move_refuses_existing_file_and_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "new")
+            existing_file = create_file(folder, "existing.txt", "old")
+            existing_dir = folder / "existing_dir"
+            existing_dir.mkdir()
+
+            with self.assertRaises(FileExistsError):
+                _cross_volume_move_no_clobber(source, existing_file)
+            self.assertEqual(existing_file.read_text(encoding="utf-8"), "old")
+            self.assertEqual(source.read_text(encoding="utf-8"), "new")
+
+            with self.assertRaises(FileExistsError):
+                _cross_volume_move_no_clobber(source, existing_dir)
+            self.assertTrue(source.exists())
+            self.assertEqual(list(existing_dir.iterdir()), [])
+
+    def test_cross_volume_move_cleans_partial_copy_on_fsync_failure(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "must survive failure")
+            destination = folder / "dst.txt"
+
+            with (
+                patch("src.core.safe_fs.os.fsync", side_effect=OSError("Disk full")),
+                self.assertRaises(OSError) as context,
+            ):
+                _cross_volume_move_no_clobber(source, destination)
+
+            self.assertIn("Disk full", str(context.exception))
+            self.assertTrue(source.exists())
+            self.assertEqual(source.read_text(encoding="utf-8"), "must survive failure")
+            self.assertFalse(destination.exists())
+
+    def test_cross_volume_move_cleans_copy_when_source_unlink_fails(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "keep source")
+            destination = folder / "dst.txt"
+
+            real_unlink = os.unlink
+
+            def fail_source_unlink(path):
+                if Path(path) == source:
+                    raise PermissionError("Source is locked")
+                return real_unlink(path)
+
+            with (
+                patch("src.core.safe_fs.os.unlink", side_effect=fail_source_unlink),
+                self.assertRaises(PermissionError),
+            ):
+                _cross_volume_move_no_clobber(source, destination)
+
+            self.assertTrue(source.exists())
+            self.assertEqual(source.read_text(encoding="utf-8"), "keep source")
+            self.assertFalse(destination.exists())
+
+    def test_cross_volume_move_preserves_both_files_if_source_changes_mid_copy(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "original bytes")
+            destination = folder / "dst.txt"
+
+            real_fsync = os.fsync
+
+            def replace_source_during_fsync(fd):
+                real_fsync(fd)
+                source.write_text("modified bytes!!", encoding="utf-8")
+
+            with (
+                patch("src.core.safe_fs.os.fsync", side_effect=replace_source_during_fsync),
+                self.assertRaises(OSError) as context,
+            ):
+                _cross_volume_move_no_clobber(source, destination)
+
+            self.assertIn("Source file changed", str(context.exception))
+            self.assertEqual(source.read_text(encoding="utf-8"), "modified bytes!!")
+            self.assertEqual(destination.read_text(encoding="utf-8"), "original bytes")
+
+    def test_posix_hardlink_move_path_and_unlink_failure_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "posix test")
+            destination = folder / "dst.txt"
+
+            real_unlink = os.unlink
+            fake_link_created = False
+
+            def fake_link(src, dst):
+                nonlocal fake_link_created
+                fake_link_created = True
+                shutil.copy2(src, dst)
+
+            def fail_source_unlink(path):
+                if str(path) == str(source):
+                    raise PermissionError("Cannot unlink")
+                return real_unlink(path)
+
+            real_lstat = os.lstat
+
+            def fake_lstat(path):
+                result = real_lstat(path)
+                if fake_link_created and str(path) == str(destination):
+                    src_real = real_lstat(source)
+                    return Mock(
+                        st_mode=result.st_mode,
+                        st_dev=src_real.st_dev,
+                        st_ino=src_real.st_ino,
+                    )
+                return result
+
+            with (
+                patch("src.core.safe_fs.os.name", "posix"),
+                patch("src.core.safe_fs.os.supports_follow_symlinks", set()),
+                patch("src.core.safe_fs.os.link", side_effect=fake_link),
+                patch("src.core.safe_fs.os.lstat", side_effect=fake_lstat),
+                patch("src.core.safe_fs.os.unlink", side_effect=fail_source_unlink),
+                self.assertRaises(PermissionError) as context,
+            ):
+                _no_clobber_move(source, destination)
+
+            self.assertIn("Cannot unlink", str(context.exception))
+            self.assertTrue(source.exists())
+            self.assertEqual(source.read_text(encoding="utf-8"), "posix test")
+            self.assertFalse(destination.exists())
+
+    def test_posix_hardlink_fallback_on_enotsup(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "fallback data")
+            destination = folder / "dst.txt"
+
+            with (
+                patch("src.core.safe_fs.os.name", "posix"),
+                patch("src.core.safe_fs.os.supports_follow_symlinks", set()),
+                patch(
+                    "src.core.safe_fs.os.link",
+                    side_effect=OSError(errno.ENOTSUP, "Not supported"),
+                ),
+            ):
+                _no_clobber_move(source, destination)
+
+            self.assertFalse(source.exists())
+            self.assertEqual(destination.read_text(encoding="utf-8"), "fallback data")
+
+    def test_undo_and_rollback_refuse_symlink_destination_parent_when_mocked(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "outside data")
+            source = folder / "doc.pdf"
+
+            def fake_symlink(self_path: Path) -> bool:
+                return self_path == dest_dir
+
+            with patch.object(Path, "is_symlink", autospec=True, side_effect=fake_symlink):
+                _rollback_moves([{"source": source, "destination": destination}])
+                restored = undo_organization([{"source": source, "destination": destination}])
+
+            self.assertEqual(restored, [])
+            self.assertFalse(source.exists())
+            self.assertTrue(destination.exists())
+
+    def test_undo_and_rollback_refuse_junction_source_parent_when_mocked(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "organized")
+            sub_dir = folder / "Sub"
+            sub_dir.mkdir()
+            source = sub_dir / "doc.pdf"
+
+            def fake_junction(self_path: Path) -> bool:
+                return self_path == sub_dir
+
+            with patch("src.core.safe_fs._is_junction", side_effect=fake_junction):
+                _rollback_moves([{"source": source, "destination": destination}])
+                restored = undo_organization([{"source": source, "destination": destination}])
+
+            self.assertEqual(restored, [])
+            self.assertFalse(source.exists())
+            self.assertTrue(destination.exists())
+
+    def test_undo_and_rollback_refuse_real_symlink_parent_when_supported(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            outside = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+            outside_file = create_file(outside, "doc.pdf", "external")
+
+            link_dir = folder / "Documents"
+            try:
+                link_dir.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symbolic links require elevated privileges in this environment.")
+
+            source = folder / "doc.pdf"
+            destination = link_dir / "doc.pdf"
+
+            _rollback_moves([{"source": source, "destination": destination}])
+            restored = undo_organization([{"source": source, "destination": destination}])
+
+            self.assertEqual(restored, [])
+            self.assertFalse(source.exists())
+            self.assertTrue(outside_file.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows NTFS junctions only exist on Windows")
+    def test_organize_and_undo_refuse_real_windows_junction(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            outside = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+            outside_file = create_file(outside, "doc.pdf", "external")
+
+            junction = folder / "Documents"
+            try:
+                _winapi.CreateJunction(str(outside), str(junction))
+            except OSError as error:
+                self.skipTest(
+                    f"Creating Windows NTFS junctions is not permitted in this environment: {error}"
                 )
+
+            self.addCleanup(lambda: os.rmdir(junction) if junction.exists() else None)
+
+            source = create_file(folder, "report.pdf", "local")
+            with self.assertRaises(OSError) as context:
+                organize_folder(folder)
+            self.assertIn("junction", str(context.exception).lower())
+            self.assertTrue(source.exists())
+            self.assertFalse((outside / "report.pdf").exists())
+
+            restored = undo_organization(
+                [{"source": folder / "doc.pdf", "destination": junction / "doc.pdf"}]
+            )
+            self.assertEqual(restored, [])
+            self.assertTrue(outside_file.exists())
+            self.assertFalse((folder / "doc.pdf").exists())
+
+    def test_undo_race_when_source_file_appears_after_validation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            dest_dir = folder / "Documents"
+            dest_dir.mkdir()
+            destination = create_file(dest_dir, "doc.pdf", "organized")
+            source = folder / "doc.pdf"
+
+            calls = 0
+
+            def appear_before_move(path: Path) -> bool:
+                nonlocal calls
+                if path == source:
+                    calls += 1
+                    if calls == 2:
+                        source.write_text("concurrent user file", encoding="utf-8")
+                        return False
+                return False
+
+            with patch("src.core.safe_fs._entry_exists_strict", side_effect=appear_before_move):
+                restored = undo_organization([{"source": source, "destination": destination}])
+
+            self.assertEqual(restored, [])
+            self.assertEqual(source.read_text(encoding="utf-8"), "concurrent user file")
+            self.assertEqual(destination.read_text(encoding="utf-8"), "organized")
+
+    def test_validate_directory_chain_rejects_missing_when_disallowed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            missing = folder / "Missing"
+            with self.assertRaises(FileNotFoundError):
+                _validate_directory_chain(missing, stop_at=folder, allow_missing=False)
+
+    def test_is_junction_fallback_for_python_without_path_is_junction(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            fake_stat = Mock(
+                st_file_attributes=0x400,
+                st_reparse_tag=0xA0000003,
+            )
+            real_getattr = getattr
+
+            def hide_is_junction(obj, name, *default):
+                if name == "is_junction":
+                    return None
+                return real_getattr(obj, name, *default)
+
+            with (
+                patch("src.core.safe_fs.os.name", "nt"),
+                patch("src.core.safe_fs.getattr", side_effect=hide_is_junction),
+                patch("src.core.safe_fs.os.lstat", return_value=fake_stat),
+            ):
+                self.assertTrue(_is_junction(folder))
+
+
+# ============================================================================
+# SELECTED-ROOT POLICY, IDENTITY CHECKS, AND WINDOWS NO-FOLLOW TESTS
+# ============================================================================
+
+
+class TestRootBoundaryIdentityAndNoFollow(unittest.TestCase):
+    """Regression tests for linked root policy, identity-checked cleanup, and Win32 open."""
+
+    def test_linked_selected_root_allows_organize_rollback_and_undo_mocked(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            first = create_file(folder, "first.pdf", "one")
+            second = create_file(folder, "second.pdf", "two")
+
+            def fake_junction(self_path: Path) -> bool:
+                return self_path == folder
+
+            with patch("src.core.safe_fs._is_junction", side_effect=fake_junction):
+                moved = organize_folder(folder)
+                self.assertEqual(len(moved), 2)
+                self.assertFalse(first.exists())
+                self.assertFalse(second.exists())
+
+                restored = undo_organization(moved, root=folder)
+                self.assertEqual(len(restored), 2)
+                self.assertTrue(first.exists())
+                self.assertTrue(second.exists())
+
+                # Rollback on partial failure inside the linked selected root.
+                original_move = _no_clobber_move
+                call_count = 0
+
+                def fail_second(src: Path, dst: Path) -> None:
+                    nonlocal call_count
+                    call_count += 1
+                    if call_count == 2:
+                        raise OSError("Simulated failure on second file")
+                    original_move(src, dst)
+
+                with (
+                    patch("src.core.safe_fs._no_clobber_move", side_effect=fail_second),
+                    self.assertRaises(OSError),
+                ):
+                    organize_folder(folder)
+
+                self.assertTrue(first.exists())
+                self.assertTrue(second.exists())
+                self.assertEqual(first.read_text(encoding="utf-8"), "one")
+                self.assertEqual(second.read_text(encoding="utf-8"), "two")
+
+    def test_linked_selected_root_still_rejects_descendant_symlink_and_junction(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            docs = folder / "Documents"
+            docs.mkdir()
+            source = create_file(folder, "report.pdf", "data")
+
+            def fake_symlink_root_and_descendant(self_path: Path) -> bool:
+                return self_path in (folder, docs)
+
+            with (
+                patch.object(
+                    Path,
+                    "is_symlink",
+                    autospec=True,
+                    side_effect=fake_symlink_root_and_descendant,
+                ),
+                self.assertRaises(OSError) as context,
+            ):
+                organize_folder(folder)
+
+            self.assertIn("symbolic-link or junction", str(context.exception))
+            self.assertTrue(source.exists())
+
+            destination = create_file(docs, "doc.pdf", "organized")
+            with patch(
+                "src.core.safe_fs._is_junction",
+                side_effect=fake_symlink_root_and_descendant,
+            ):
+                restored = undo_organization(
+                    [{"source": folder / "doc.pdf", "destination": destination}],
+                    root=folder,
+                )
+            self.assertEqual(restored, [])
+            self.assertTrue(destination.exists())
+
+    def test_resolve_restore_boundary_rejects_escape_and_avoids_anchors(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            outside = root.parent / "outside.pdf"
+            traversal = root / "Documents" / ".." / "escape.pdf"
+
+            with self.assertRaises(_UnsafeCategoryPathError):
+                _resolve_restore_boundary(root / "doc.pdf", outside, root=root)
+
+            with self.assertRaises(_UnsafeCategoryPathError):
+                _resolve_restore_boundary(root / "doc.pdf", traversal, root=root)
+
+            # Explicit root accepts valid descendants.
+            boundary, is_explicit = _resolve_restore_boundary(
+                root / "doc.pdf",
+                root / "Documents" / "doc.pdf",
+                root=root,
+            )
+            self.assertEqual(boundary, root)
+            self.assertTrue(is_explicit)
+
+            # Mixed relative/absolute rejected when explicit root is set.
+            with self.assertRaises(_UnsafeCategoryPathError):
+                _resolve_restore_boundary(
+                    Path("doc.pdf"), root / "Documents" / "doc.pdf", root=root
+                )
+
+        # Filesystem anchor is never substituted as a trusted selected root.
+        if os.name == "nt":
+            b, explicit = _resolve_restore_boundary(Path("C:/A/a.pdf"), Path("C:/B/b.pdf"))
+        else:
+            b, explicit = _resolve_restore_boundary(Path("/var/a.pdf"), Path("/tmp/b.pdf"))
+        self.assertIsNone(b)
+        self.assertFalse(explicit)
+
+        # Unrelated "." is never substituted as a trusted selected root.
+        b_rel, explicit_rel = _resolve_restore_boundary(Path("dirA/a.pdf"), Path("dirB/b.pdf"))
+        self.assertIsNone(b_rel)
+        self.assertFalse(explicit_rel)
+
+    @unittest.skipUnless(os.name == "nt", "Windows NTFS junctions only exist on Windows")
+    def test_real_junction_selected_root_organize_and_undo_when_permitted(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            real_target = base / "real_folder"
+            real_target.mkdir()
+            junction_root = base / "linked_root"
+            try:
+                _winapi.CreateJunction(str(real_target), str(junction_root))
+            except OSError as error:
+                self.skipTest(
+                    f"Creating Windows NTFS junctions is not permitted in this environment: {error}"
+                )
+            self.addCleanup(lambda: os.rmdir(junction_root) if junction_root.exists() else None)
+
+            source = create_file(junction_root, "note.txt", "hello")
+            moved = organize_folder(junction_root)
+            self.assertEqual(len(moved), 1)
+            self.assertTrue((junction_root / "Documents" / "note.txt").exists())
+
+            restored = undo_organization(moved, root=junction_root)
+            self.assertEqual(len(restored), 1)
+            self.assertTrue(source.exists())
+
+    def test_unlink_if_same_file_refuses_replacement_and_missing_inode(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            original = create_file(folder, "file.txt", "original")
+            orig_stat = os.lstat(original)
+
+            # Missing inode (0) fails closed without deleting.
+            self.assertFalse(_unlink_if_same_file(original, orig_stat.st_dev, 0))
+            self.assertTrue(original.exists())
+
+            # Replaced file has a different inode and must NOT be deleted.
+            original.unlink()
+            replacement = create_file(folder, "file.txt", "unrelated replacement")
+            self.assertFalse(_unlink_if_same_file(replacement, orig_stat.st_dev, orig_stat.st_ino))
+            self.assertEqual(replacement.read_text(encoding="utf-8"), "unrelated replacement")
+
+            # Matching identity unlinks cleanly.
+            rep_stat = os.lstat(replacement)
+            self.assertTrue(_unlink_if_same_file(replacement, rep_stat.st_dev, rep_stat.st_ino))
+            self.assertFalse(replacement.exists())
+
+    def test_cross_volume_cleanup_preserves_replaced_destination(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "source payload")
+            destination = folder / "dst.txt"
+
+            real_fsync = os.fsync
+
+            def replace_destination_then_fail(fd):
+                real_fsync(fd)
+                # Simulate another process moving our temp file aside and placing
+                # an unrelated file at destination after fsync fails.
+                raise OSError("Simulated fsync failure")
+
+            real_unlink_if_same = _unlink_if_same_file
+
+            def swap_dest_before_cleanup(path: Path, dev: int, ino: int) -> bool:
+                if path == destination:
+                    saved = folder / "saved_created.tmp"
+                    os.rename(destination, saved)
+                    destination.write_text("unrelated user file", encoding="utf-8")
+                return real_unlink_if_same(path, dev, ino)
+
+            with (
+                patch("src.core.safe_fs.os.fsync", side_effect=replace_destination_then_fail),
+                patch(
+                    "src.core.safe_fs._unlink_if_same_file",
+                    side_effect=swap_dest_before_cleanup,
+                ),
+                self.assertRaises(OSError),
+            ):
+                _cross_volume_move_no_clobber(source, destination)
+
+            self.assertEqual(source.read_text(encoding="utf-8"), "source payload")
+            self.assertEqual(destination.read_text(encoding="utf-8"), "unrelated user file")
+
+    def test_posix_hardlink_preserves_both_files_if_source_replaced_after_link(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "original")
+            destination = folder / "dst.txt"
+
+            real_lstat = os.lstat
+
+            def link_then_replace_source(src, dst, **kwargs):
+                shutil.copy2(src, dst)
+                moved_aside = folder / "moved_aside.txt"
+                os.rename(src, moved_aside)
+                source.write_text("new unrelated source", encoding="utf-8")
+
+            with (
+                patch("src.core.safe_fs.os.name", "posix"),
+                patch("src.core.safe_fs.os.supports_follow_symlinks", set()),
+                patch("src.core.safe_fs.os.link", side_effect=link_then_replace_source),
+                patch("src.core.safe_fs.os.lstat", side_effect=real_lstat),
+                self.assertRaises(OSError) as context,
+            ):
+                _no_clobber_move(source, destination)
+
+            self.assertIn("changed during move", str(context.exception))
+            self.assertEqual(source.read_text(encoding="utf-8"), "new unrelated source")
+            self.assertEqual(destination.read_text(encoding="utf-8"), "original")
+
+    def test_posix_hardlink_unlink_failure_preserves_replaced_destination(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "src.txt", "original")
+            destination = folder / "dst.txt"
+
+            real_unlink = os.unlink
+            real_lstat = os.lstat
+            linked = False
+            replaced_dest = False
+
+            def fake_link(src, dst, **kwargs):
+                nonlocal linked
+                shutil.copy2(src, dst)
+                linked = True
+
+            def fake_lstat(path):
+                result = real_lstat(path)
+                if linked and not replaced_dest and str(path) == str(destination):
+                    src_real = real_lstat(source)
+                    return Mock(
+                        st_mode=result.st_mode,
+                        st_dev=src_real.st_dev,
+                        st_ino=src_real.st_ino,
+                    )
+                if replaced_dest and str(path) == str(destination):
+                    return Mock(st_mode=result.st_mode, st_dev=1, st_ino=888888)
+                return result
+
+            def fail_source_unlink_and_replace_dest(path):
+                nonlocal replaced_dest
+                if str(path) == str(source):
+                    saved = folder / "saved_link.tmp"
+                    os.rename(destination, saved)
+                    destination.write_text("unrelated dest", encoding="utf-8")
+                    replaced_dest = True
+                    raise PermissionError("Source locked")
+                return real_unlink(path)
+
+            with (
+                patch("src.core.safe_fs.os.name", "posix"),
+                patch("src.core.safe_fs.os.supports_follow_symlinks", set()),
+                patch("src.core.safe_fs.os.link", side_effect=fake_link),
+                patch("src.core.safe_fs.os.lstat", side_effect=fake_lstat),
+                patch(
+                    "src.core.safe_fs.os.unlink", side_effect=fail_source_unlink_and_replace_dest
+                ),
+                self.assertRaises(PermissionError) as context,
+            ):
+                _no_clobber_move(source, destination)
+
+            self.assertIn("Source locked", str(context.exception))
+            self.assertEqual(source.read_text(encoding="utf-8"), "original")
+            self.assertEqual(destination.read_text(encoding="utf-8"), "unrelated dest")
+
+    @unittest.skipUnless(os.name == "nt", "Win32 CreateFileW no-follow test")
+    def test_open_source_windows_no_follow_reads_regular_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "regular.txt", "safe win32 bytes")
+            fd = _open_source_windows_no_follow(source)
+            with os.fdopen(fd, "rb") as fp:
+                self.assertEqual(fp.read(), b"safe win32 bytes")
+
+    @unittest.skipUnless(os.name == "nt", "Win32 CreateFileW no-follow test")
+    def test_open_source_windows_no_follow_rejects_reparse_symlink_and_junction(self):
+        import ctypes
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            source = create_file(folder, "file.txt", "do not read")
+            destination = folder / "dst.txt"
+
+            for tag in (0xA000000C, 0xA0000003):
+                with self.subTest(reparse_tag=hex(tag)):
+                    real_win_dll = ctypes.WinDLL
+
+                    def make_fake_dll(
+                        name,
+                        use_last_error=False,
+                        _tag=tag,
+                        _real_win_dll=real_win_dll,
+                    ):
+                        real_dll = _real_win_dll(name, use_last_error=use_last_error)
+                        fake = Mock(wraps=real_dll)
+
+                        def fake_get_info(handle, info_class, buf_ptr, buf_size):
+                            info = ctypes.cast(
+                                buf_ptr,
+                                ctypes.POINTER(ctypes.c_uint32 * 2),
+                            ).contents
+                            info[0] = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+                            info[1] = _tag
+                            return 1
+
+                        fake.GetFileInformationByHandleEx = fake_get_info
+                        return fake
+
+                    with (
+                        patch("ctypes.WinDLL", side_effect=make_fake_dll),
+                        self.assertRaises(OSError) as context,
+                    ):
+                        _cross_volume_move_no_clobber(source, destination)
+
+                    self.assertIn("symbolic link or junction", str(context.exception))
+                    self.assertFalse(destination.exists())
+                    self.assertTrue(source.exists())
+
 
 # ============================================================================
 # TEST RUNNER

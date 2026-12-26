@@ -1,0 +1,830 @@
+"""Reusable dialogs and confirmation flows for the v2.0 presentation layer."""
+
+from __future__ import annotations
+
+import tkinter as tk
+from collections.abc import Callable, Sequence
+from tkinter import messagebox, ttk
+
+if __package__ and "." in __package__:
+    from ..core.profiles import normalize_profile_description, normalize_profile_name
+    from ..core.quarantine import QuarantinePlan
+    from ..core.rules import (
+        RuleAction,
+        RuleConfig,
+        RuleType,
+        generate_rule_id,
+        validate_custom_category_name,
+    )
+else:
+    from core.profiles import normalize_profile_description, normalize_profile_name
+    from core.quarantine import QuarantinePlan
+    from core.rules import (
+        RuleAction,
+        RuleConfig,
+        RuleType,
+        generate_rule_id,
+        validate_custom_category_name,
+    )
+
+from .theme import ThemePalette, get_mono_font, get_ui_font
+
+_SIZE_UNITS: dict[str, int] = {
+    "B": 1,
+    "KB": 1024,
+    "MB": 1024 * 1024,
+    "GB": 1024 * 1024 * 1024,
+}
+
+
+def _bytes_to_value_and_unit(size_bytes: int | None) -> tuple[str, str]:
+    if size_bytes is None:
+        return ("", "KB")
+    for unit in ("GB", "MB", "KB"):
+        factor = _SIZE_UNITS[unit]
+        if size_bytes >= factor and size_bytes % factor == 0:
+            return (str(size_bytes // factor), unit)
+    return (str(size_bytes), "B")
+
+
+def _parse_optional_size(raw: str, unit: str, label: str) -> int | None:
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        value = int(cleaned)
+    except ValueError as error:
+        raise ValueError(f"{label} must be a whole number (or leave blank).") from error
+    if value < 0:
+        raise ValueError(f"{label} must be 0 or greater.")
+    return value * _SIZE_UNITS.get(unit, 1)
+
+
+def confirm_organize(parent: tk.Misc, *, file_count: int, strategy_label: str) -> bool:
+    """Confirm before executing real filesystem moves."""
+    return bool(
+        messagebox.askyesno(
+            "Confirm Organization",
+            (
+                f"Organize {file_count} file(s) using duplicate policy: {strategy_label}?\n\n"
+                "Files will be moved into category subfolders with no-clobber safety checks."
+            ),
+            parent=parent,
+        )
+    )
+
+
+def confirm_undo(parent: tk.Misc, *, move_count: int) -> bool:
+    """Confirm before restoring files from a persisted operation."""
+    return bool(
+        messagebox.askyesno(
+            "Confirm Persistent Undo",
+            (
+                f"Attempt to restore up to {move_count} file(s) back to their original paths?\n\n"
+                "Only files whose recorded identity still matches will be restored. "
+                "Existing source files will never be overwritten."
+            ),
+            parent=parent,
+        )
+    )
+
+
+def show_info(parent: tk.Misc, title: str, message: str) -> None:
+    messagebox.showinfo(title, message, parent=parent)
+
+
+def show_warning(parent: tk.Misc, title: str, message: str) -> None:
+    messagebox.showwarning(title, message, parent=parent)
+
+
+def show_error(parent: tk.Misc, title: str, message: str) -> None:
+    messagebox.showerror(title, message, parent=parent)
+
+
+def confirm_apply_profile(
+    parent: tk.Misc,
+    *,
+    profile_name: str,
+    rule_count: int,
+    category_count: int,
+) -> bool:
+    """Confirm before replacing active rules with a saved profile."""
+    return bool(
+        messagebox.askyesno(
+            "Apply Profile",
+            (
+                f"Apply profile '{profile_name}'?\n\n"
+                f"This replaces your active rules ({rule_count} rule(s), "
+                f"{category_count} custom categor{'y' if category_count == 1 else 'ies'}) "
+                "and clears any existing preview plan."
+            ),
+            parent=parent,
+        )
+    )
+
+
+def confirm_update_profile(parent: tk.Misc, *, profile_name: str) -> bool:
+    """Confirm before overwriting a saved profile with the current active rules."""
+    return bool(
+        messagebox.askyesno(
+            "Update Profile Rules",
+            (
+                f"Overwrite saved profile '{profile_name}' with your current active "
+                "rules and custom categories?"
+            ),
+            parent=parent,
+        )
+    )
+
+
+def confirm_delete_profile(parent: tk.Misc, *, profile_name: str, is_active: bool) -> bool:
+    """Confirm before deleting a saved profile."""
+    extra = (
+        "\n\nThis profile is currently active. Deleting it clears the active profile indicator "
+        "but keeps your current rules intact."
+        if is_active
+        else ""
+    )
+    return bool(
+        messagebox.askyesno(
+            "Delete Profile",
+            f"Delete saved profile '{profile_name}'? This cannot be undone.{extra}",
+            parent=parent,
+        )
+    )
+
+
+def confirm_overwrite_export(parent: tk.Misc, *, filename: str) -> bool:
+    """Confirm before replacing an existing file during CSV/JSON export."""
+    return bool(
+        messagebox.askyesno(
+            "Confirm Overwrite",
+            f"The file '{filename}' already exists.\n\nReplace it with the exported data?",
+            parent=parent,
+        )
+    )
+
+
+class DetailDialog(tk.Toplevel):
+    """Scrollable read-only modal dialog for operation details with Escape support."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        *,
+        title: str,
+        body_text: str,
+    ) -> None:
+        super().__init__(parent)
+        self.title(title)
+        self.geometry("680x460")
+        self.minsize(480, 320)
+        self.configure(bg=palette.bg)
+        self.transient(parent.winfo_toplevel())
+        self.grab_set()
+
+        container = ttk.Frame(self, padding=16)
+        container.pack(fill="both", expand=True)
+
+        text_frame = ttk.Frame(container)
+        text_frame.pack(fill="both", expand=True)
+
+        text = tk.Text(
+            text_frame,
+            wrap="none",
+            font=(get_mono_font(), 9),
+            bg=palette.surface,
+            fg=palette.text,
+            insertbackground=palette.text,
+            highlightbackground=palette.border,
+            highlightthickness=1,
+            bd=0,
+            padx=10,
+            pady=10,
+        )
+        v_scroll = ttk.Scrollbar(text_frame, orient="vertical", command=text.yview)
+        h_scroll = ttk.Scrollbar(text_frame, orient="horizontal", command=text.xview)
+        text.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
+
+        text.grid(row=0, column=0, sticky="nsew")
+        v_scroll.grid(row=0, column=1, sticky="ns")
+        h_scroll.grid(row=1, column=0, sticky="ew")
+        text_frame.rowconfigure(0, weight=1)
+        text_frame.columnconfigure(0, weight=1)
+
+        text.insert("1.0", body_text)
+        text.configure(state="disabled")
+
+        footer = ttk.Frame(container)
+        footer.pack(fill="x", pady=(12, 0))
+        close_btn = ttk.Button(footer, text="Close", command=self.destroy)
+        close_btn.pack(side="right")
+        close_btn.focus_set()
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+
+class RuleEditorDialog(tk.Toplevel):
+    """Modal dialog for creating or editing a validated custom ``RuleConfig``."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        *,
+        categories: Sequence[str],
+        existing: RuleConfig | None = None,
+        validate_callback: Callable[[RuleConfig], str | None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._palette = palette
+        self._existing = existing
+        self._validate_callback = validate_callback
+        self.result: RuleConfig | None = None
+
+        self.title("Edit Rule" if existing is not None else "Add Rule")
+        self.geometry("560x500")
+        self.minsize(500, 460)
+        self.configure(bg=palette.bg)
+        self.transient(parent.winfo_toplevel())
+        self.grab_set()
+
+        outer = ttk.Frame(self, padding=16, style="TFrame")
+        outer.pack(fill="both", expand=True)
+        outer.columnconfigure(1, weight=1)
+
+        row = 0
+        ttk.Label(outer, text="Rule name:").grid(row=row, column=0, sticky="w", pady=4)
+        self.name_var = tk.StringVar(value=existing.name if existing else "")
+        self.name_entry = ttk.Entry(outer, textvariable=self.name_var)
+        self.name_entry.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=4)
+
+        row += 1
+        ttk.Label(outer, text="Action:").grid(row=row, column=0, sticky="w", pady=4)
+        self.action_var = tk.StringVar(
+            value=existing.action.value if existing else RuleAction.INCLUDE.value
+        )
+        self.action_combo = ttk.Combobox(
+            outer,
+            textvariable=self.action_var,
+            values=(RuleAction.INCLUDE.value, RuleAction.EXCLUDE.value),
+            state="readonly",
+            width=18,
+        )
+        self.action_combo.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=4)
+        self.action_combo.bind("<<ComboboxSelected>>", self._sync_field_states)
+
+        row += 1
+        ttk.Label(outer, text="Rule type:").grid(row=row, column=0, sticky="w", pady=4)
+        self.type_var = tk.StringVar(
+            value=existing.rule_type.value if existing else RuleType.EXTENSION.value
+        )
+        self.type_combo = ttk.Combobox(
+            outer,
+            textvariable=self.type_var,
+            values=tuple(rt.value for rt in RuleType),
+            state="readonly",
+            width=18,
+        )
+        self.type_combo.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=4)
+        self.type_combo.bind("<<ComboboxSelected>>", self._sync_field_states)
+
+        row += 1
+        ttk.Label(outer, text="Pattern:").grid(row=row, column=0, sticky="w", pady=4)
+        self.pattern_var = tk.StringVar(value=existing.pattern or "" if existing else "")
+        self.pattern_entry = ttk.Entry(outer, textvariable=self.pattern_var)
+        self.pattern_entry.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=4)
+
+        row += 1
+        self.case_var = tk.BooleanVar(value=existing.case_sensitive if existing else False)
+        self.case_check = ttk.Checkbutton(
+            outer, text="Case-sensitive match", variable=self.case_var
+        )
+        self.case_check.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=2)
+
+        row += 1
+        ttk.Label(outer, text="Target category:").grid(row=row, column=0, sticky="w", pady=4)
+        default_cat = (
+            existing.target_category or ""
+            if existing
+            else (categories[0] if categories else "Documents")
+        )
+        self.category_var = tk.StringVar(value=default_cat)
+        self.category_combo = ttk.Combobox(
+            outer,
+            textvariable=self.category_var,
+            values=tuple(categories),
+            state="readonly",
+        )
+        self.category_combo.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=4)
+
+        min_val, min_unit = _bytes_to_value_and_unit(existing.min_size_bytes if existing else None)
+        max_val, max_unit = _bytes_to_value_and_unit(existing.max_size_bytes if existing else None)
+
+        row += 1
+        ttk.Label(outer, text="Min size (incl.):").grid(row=row, column=0, sticky="w", pady=4)
+        self.min_size_var = tk.StringVar(value=min_val)
+        self.min_size_entry = ttk.Entry(outer, textvariable=self.min_size_var, width=14)
+        self.min_size_entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=4)
+        self.min_unit_var = tk.StringVar(value=min_unit)
+        ttk.Combobox(
+            outer,
+            textvariable=self.min_unit_var,
+            values=tuple(_SIZE_UNITS),
+            state="readonly",
+            width=6,
+        ).grid(row=row, column=2, sticky="w", padx=(6, 0), pady=4)
+
+        row += 1
+        ttk.Label(outer, text="Max size (incl.):").grid(row=row, column=0, sticky="w", pady=4)
+        self.max_size_var = tk.StringVar(value=max_val)
+        self.max_size_entry = ttk.Entry(outer, textvariable=self.max_size_var, width=14)
+        self.max_size_entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=4)
+        self.max_unit_var = tk.StringVar(value=max_unit)
+        ttk.Combobox(
+            outer,
+            textvariable=self.max_unit_var,
+            values=tuple(_SIZE_UNITS),
+            state="readonly",
+            width=6,
+        ).grid(row=row, column=2, sticky="w", padx=(6, 0), pady=4)
+
+        row += 1
+        ttk.Label(outer, text="Priority (lower first):").grid(row=row, column=0, sticky="w", pady=4)
+        self.priority_var = tk.StringVar(value=str(existing.priority if existing else 100))
+        self.priority_entry = ttk.Entry(outer, textvariable=self.priority_var, width=10)
+        self.priority_entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=4)
+        self.enabled_var = tk.BooleanVar(value=existing.enabled if existing else True)
+        ttk.Checkbutton(outer, text="Enabled", variable=self.enabled_var).grid(
+            row=row, column=2, sticky="w", padx=(6, 0), pady=4
+        )
+
+        row += 1
+        ttk.Label(outer, text="Description:").grid(row=row, column=0, sticky="w", pady=4)
+        self.desc_var = tk.StringVar(value=existing.description if existing else "")
+        self.desc_entry = ttk.Entry(outer, textvariable=self.desc_var)
+        self.desc_entry.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=4)
+
+        row += 1
+        self.error_var = tk.StringVar(value="")
+        self.error_label = tk.Label(
+            outer,
+            textvariable=self.error_var,
+            bg=palette.bg,
+            fg=palette.error,
+            font=(get_ui_font(), 9),
+            anchor="w",
+            justify="left",
+            wraplength=510,
+        )
+        self.error_label.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(10, 4))
+
+        row += 1
+        footer = ttk.Frame(outer, style="TFrame")
+        footer.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        ttk.Button(footer, text="Cancel", command=self.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(
+            footer, text="Save Rule", style="Accent.TButton", command=self._handle_save
+        ).pack(side="right")
+
+        self._sync_field_states()
+        self.name_entry.focus_set()
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    def _sync_field_states(self, _event: tk.Event | None = None) -> None:
+        is_include = self.action_var.get() == RuleAction.INCLUDE.value
+        self.category_combo.configure(state="readonly" if is_include else "disabled")
+        needs_pattern = self.type_var.get() not in (
+            RuleType.HIDDEN_FILE.value,
+            RuleType.SIZE_RANGE.value,
+        )
+        self.pattern_entry.configure(state="normal" if needs_pattern else "disabled")
+        self.case_check.configure(state="normal" if needs_pattern else "disabled")
+
+    def build_rule(self) -> RuleConfig:
+        try:
+            priority = int(self.priority_var.get().strip())
+        except ValueError as error:
+            raise ValueError("Priority must be a whole number (e.g. 10, 50, 100).") from error
+
+        min_bytes = _parse_optional_size(
+            self.min_size_var.get(), self.min_unit_var.get(), "Min size"
+        )
+        max_bytes = _parse_optional_size(
+            self.max_size_var.get(), self.max_unit_var.get(), "Max size"
+        )
+        action = RuleAction(self.action_var.get())
+        rule_type = RuleType(self.type_var.get())
+        pattern = (
+            None
+            if rule_type in (RuleType.HIDDEN_FILE, RuleType.SIZE_RANGE)
+            else self.pattern_var.get()
+        )
+        target_category = self.category_var.get() if action is RuleAction.INCLUDE else None
+
+        return RuleConfig(
+            rule_id=self._existing.rule_id if self._existing else generate_rule_id(),
+            name=self.name_var.get(),
+            action=action,
+            rule_type=rule_type,
+            enabled=bool(self.enabled_var.get()),
+            priority=priority,
+            pattern=pattern,
+            case_sensitive=bool(self.case_var.get()),
+            target_category=target_category,
+            min_size_bytes=min_bytes,
+            max_size_bytes=max_bytes,
+            description=self.desc_var.get(),
+        )
+
+    def _handle_save(self) -> None:
+        try:
+            rule = self.build_rule()
+        except ValueError as error:
+            self.error_var.set(str(error))
+            return
+
+        if self._validate_callback is not None:
+            external_error = self._validate_callback(rule)
+            if external_error is not None:
+                self.error_var.set(external_error)
+                return
+
+        self.result = rule
+        self.destroy()
+
+
+class CustomCategoriesDialog(tk.Toplevel):
+    """Modal dialog for managing safe user-defined single-segment categories."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        *,
+        custom_categories: Sequence[str],
+        on_add: Callable[[str], str | None],
+        on_remove: Callable[[str], str | None],
+    ) -> None:
+        super().__init__(parent)
+        self._palette = palette
+        self._on_add = on_add
+        self._on_remove = on_remove
+        self._categories = list(custom_categories)
+
+        self.title("Manage Custom Categories")
+        self.geometry("440x340")
+        self.minsize(380, 300)
+        self.configure(bg=palette.bg)
+        self.transient(parent.winfo_toplevel())
+        self.grab_set()
+
+        outer = ttk.Frame(self, padding=16, style="TFrame")
+        outer.pack(fill="both", expand=True)
+
+        ttk.Label(
+            outer,
+            text="Custom categories create flat subfolders inside the selected root.",
+            style="Subtitle.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
+
+        add_row = ttk.Frame(outer, style="TFrame")
+        add_row.pack(fill="x", pady=(0, 8))
+        self.new_cat_var = tk.StringVar(value="")
+        self.new_cat_entry = ttk.Entry(add_row, textvariable=self.new_cat_var)
+        self.new_cat_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ttk.Button(add_row, text="Add", style="Accent.TButton", command=self._handle_add).pack(
+            side="right"
+        )
+
+        self.listbox = tk.Listbox(
+            outer,
+            bg=palette.surface,
+            fg=palette.text,
+            selectbackground=palette.tree_select_bg,
+            selectforeground=palette.tree_select_fg,
+            highlightbackground=palette.border,
+            highlightthickness=1,
+            bd=0,
+            font=(get_ui_font(), 10),
+        )
+        self.listbox.pack(fill="both", expand=True)
+        self._refresh_list()
+
+        self.error_var = tk.StringVar(value="")
+        tk.Label(
+            outer,
+            textvariable=self.error_var,
+            bg=palette.bg,
+            fg=palette.error,
+            font=(get_ui_font(), 9),
+            anchor="w",
+            wraplength=400,
+        ).pack(fill="x", pady=(6, 0))
+
+        footer = ttk.Frame(outer, style="TFrame")
+        footer.pack(fill="x", pady=(8, 0))
+        ttk.Button(footer, text="Remove Selected", command=self._handle_remove).pack(side="left")
+        ttk.Button(footer, text="Close", command=self.destroy).pack(side="right")
+
+        self.new_cat_entry.focus_set()
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    def _refresh_list(self) -> None:
+        self.listbox.delete(0, "end")
+        for cat in self._categories:
+            self.listbox.insert("end", cat)
+
+    def _handle_add(self) -> None:
+        name = self.new_cat_var.get()
+        err = validate_custom_category_name(name)
+        if err is not None:
+            self.error_var.set(err)
+            return
+        save_err = self._on_add(name)
+        if save_err is not None:
+            self.error_var.set(save_err)
+            return
+        self._categories.append(name)
+        self.new_cat_var.set("")
+        self.error_var.set("")
+        self._refresh_list()
+
+    def _handle_remove(self) -> None:
+        sel = self.listbox.curselection()
+        if not sel:
+            return
+        name = self._categories[sel[0]]
+        rm_err = self._on_remove(name)
+        if rm_err is not None:
+            self.error_var.set(rm_err)
+            return
+        self._categories.pop(sel[0])
+        self.error_var.set("")
+        self._refresh_list()
+
+
+class ProfileEditorDialog(tk.Toplevel):
+    """Modal dialog for creating, renaming, editing descriptions, or naming imports."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        *,
+        title: str,
+        initial_name: str = "",
+        initial_description: str = "",
+        submit_label: str = "Save Profile",
+        show_description: bool = True,
+        allow_name_edit: bool = True,
+        validate_callback: Callable[[str, str], str | None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._palette = palette
+        self._show_description = show_description
+        self._allow_name_edit = allow_name_edit
+        self._validate_callback = validate_callback
+        self.result: tuple[str, str] | None = None
+
+        self.title(title)
+        self.geometry("480x290" if show_description else "440x185")
+        self.minsize(400, 175)
+        self.configure(bg=palette.bg)
+        self.transient(parent.winfo_toplevel())
+        self.grab_set()
+
+        outer = ttk.Frame(self, padding=16, style="TFrame")
+        outer.pack(fill="both", expand=True)
+        outer.columnconfigure(1, weight=1)
+
+        ttk.Label(outer, text="Profile name:").grid(row=0, column=0, sticky="w", pady=(0, 6))
+        self.name_var = tk.StringVar(value=initial_name)
+        self.name_entry = ttk.Entry(outer, textvariable=self.name_var)
+        self.name_entry.grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=(0, 6))
+        if not allow_name_edit:
+            self.name_entry.configure(state="readonly")
+
+        row_idx = 1
+        self.desc_text: tk.Text | None = None
+        if show_description:
+            ttk.Label(outer, text="Description:").grid(row=row_idx, column=0, sticky="nw", pady=4)
+            self.desc_text = tk.Text(
+                outer,
+                wrap="word",
+                height=5,
+                font=(get_ui_font(), 9),
+                bg=palette.surface,
+                fg=palette.text,
+                insertbackground=palette.text,
+                highlightbackground=palette.border,
+                highlightthickness=1,
+                bd=0,
+                padx=8,
+                pady=6,
+            )
+            self.desc_text.grid(row=row_idx, column=1, sticky="nsew", padx=(10, 0), pady=4)
+            outer.rowconfigure(row_idx, weight=1)
+            if initial_description:
+                self.desc_text.insert("1.0", initial_description)
+            row_idx += 1
+
+        self.error_var = tk.StringVar(value="")
+        tk.Label(
+            outer,
+            textvariable=self.error_var,
+            bg=palette.bg,
+            fg=palette.error,
+            font=(get_ui_font(), 9),
+            anchor="w",
+            justify="left",
+            wraplength=430,
+        ).grid(row=row_idx, column=0, columnspan=2, sticky="ew", pady=(6, 4))
+
+        footer = ttk.Frame(outer, style="TFrame")
+        footer.grid(row=row_idx + 1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Button(footer, text="Cancel", command=self.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(
+            footer,
+            text=submit_label,
+            style="Accent.TButton",
+            command=self._handle_submit,
+        ).pack(side="right")
+
+        if allow_name_edit:
+            self.name_entry.focus_set()
+            self.name_entry.selection_range(0, "end")
+        elif self.desc_text is not None:
+            self.desc_text.focus_set()
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    def _current_description(self) -> str:
+        if self.desc_text is None:
+            return ""
+        return self.desc_text.get("1.0", "end").strip()
+
+    def _handle_submit(self) -> None:
+        try:
+            valid_name = normalize_profile_name(self.name_var.get())
+            valid_desc = normalize_profile_description(self._current_description())
+        except ValueError as error:
+            self.error_var.set(str(error))
+            return
+        if self._validate_callback is not None:
+            ext_err = self._validate_callback(valid_name, valid_desc)
+            if ext_err is not None:
+                self.error_var.set(ext_err)
+                return
+        self.result = (valid_name, valid_desc)
+        self.destroy()
+
+
+class QuarantineConfirmDialog(tk.Toplevel):
+    """Explicit scrollable confirmation dialog for Safe Duplicate Quarantine."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        plan: QuarantinePlan,
+    ) -> None:
+        super().__init__(parent)
+        self.confirmed = False
+        self.title("Confirm Duplicate Quarantine")
+        self.configure(bg=palette.bg)
+        self.geometry("760x520")
+        self.minsize(600, 380)
+        self.transient(parent)  # type: ignore[arg-type]
+        self.grab_set()
+
+        outer = ttk.Frame(self, style="TFrame", padding=16)
+        outer.pack(fill="both", expand=True)
+
+        ttk.Label(
+            outer,
+            text=f"Quarantine {plan.file_count} duplicate file(s)?",
+            style="Title.TLabel",
+        ).pack(anchor="w")
+
+        total_mb = plan.total_bytes
+        if total_mb >= 1024 * 1024:
+            size_txt = f"{total_mb / (1024 * 1024):.2f} MB ({total_mb:,} bytes)"
+        elif total_mb >= 1024:
+            size_txt = f"{total_mb / 1024:.1f} KB ({total_mb:,} bytes)"
+        else:
+            size_txt = f"{total_mb:,} bytes"
+
+        summary_lines = [
+            f"Files selected: {plan.file_count}  •  Groups affected: {plan.group_count}  •  "
+            f"Logical size: {size_txt}",
+            "Files will be MOVED to the same-volume quarantine folder — NOT deleted.",
+            "This operation is recorded in History and can be undone (restored) anytime.",
+        ]
+        ttk.Label(
+            outer,
+            text="\n".join(summary_lines),
+            style="Subtitle.TLabel",
+            justify="left",
+        ).pack(anchor="w", pady=(6, 10))
+
+        body_lines = [
+            f"Operation ID: {plan.operation_id}",
+            f"Quarantine folder: {plan.operation_dir}",
+            "",
+            "Files remaining outside quarantine per group:",
+        ]
+        for gid, remaining in plan.affected_group_remaining:
+            body_lines.append(f"  • {gid}: {remaining} copy/copies will remain")
+        body_lines.append("")
+        body_lines.append("Scheduled moves:")
+        for idx, item in enumerate(plan.items, start=1):
+            body_lines.extend(
+                [
+                    f"  {idx}. [{item.group_id}] {item.filename} ({item.size_bytes:,} bytes)",
+                    f"     From: {item.source_path}",
+                    f"     To:   {item.destination_path}",
+                ]
+            )
+
+        # Pack buttons FIRST on bottom so they can never be clipped below the dialog fold.
+        btn_row = ttk.Frame(outer, style="TFrame")
+        btn_row.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Button(
+            btn_row,
+            text="Quarantine Selected Files",
+            style="Accent.TButton",
+            command=self._accept,
+        ).pack(side="right")
+        ttk.Button(
+            btn_row,
+            text="Cancel",
+            style="TButton",
+            command=self.destroy,
+        ).pack(side="right", padx=(0, 8))
+
+        text_frame = ttk.Frame(outer, style="Surface.TFrame")
+        text_frame.pack(fill="both", expand=True)
+        text_widget = tk.Text(
+            text_frame,
+            wrap="none",
+            font=(get_mono_font(), 9),
+            bg=palette.surface,
+            fg=palette.text,
+            relief="solid",
+            bd=1,
+            highlightthickness=0,
+            padx=10,
+            pady=8,
+        )
+        v_scroll = ttk.Scrollbar(text_frame, orient="vertical", command=text_widget.yview)
+        h_scroll = ttk.Scrollbar(text_frame, orient="horizontal", command=text_widget.xview)
+        text_widget.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
+        text_widget.grid(row=0, column=0, sticky="nsew")
+        v_scroll.grid(row=0, column=1, sticky="ns")
+        h_scroll.grid(row=1, column=0, sticky="ew")
+        text_frame.rowconfigure(0, weight=1)
+        text_frame.columnconfigure(0, weight=1)
+        text_widget.insert("1.0", "\n".join(body_lines))
+        text_widget.configure(state="disabled")
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    def _accept(self) -> None:
+        self.confirmed = True
+        self.destroy()
+
+
+def confirm_quarantine_duplicates(
+    parent: tk.Misc,
+    palette: ThemePalette,
+    plan: QuarantinePlan,
+) -> bool:
+    """Display the explicit Quarantine confirmation dialog and return user choice."""
+    dialog = QuarantineConfirmDialog(parent, palette, plan)
+    parent.wait_window(dialog)
+    return dialog.confirmed
+
+
+__all__ = [
+    "CustomCategoriesDialog",
+    "DetailDialog",
+    "ProfileEditorDialog",
+    "QuarantineConfirmDialog",
+    "RuleEditorDialog",
+    "confirm_apply_profile",
+    "confirm_delete_profile",
+    "confirm_organize",
+    "confirm_overwrite_export",
+    "confirm_quarantine_duplicates",
+    "confirm_undo",
+    "confirm_update_profile",
+    "show_error",
+    "show_info",
+    "show_warning",
+]

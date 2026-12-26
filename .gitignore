@@ -1,6 +1,6 @@
 # Python cache
 
-**pycache**/
+__pycache__/
 *.py[cod]
 *$py.class
 
@@ -31,6 +31,7 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Release artifacts
+# Release and validation artifacts
 
 *.zip
+artifacts/
