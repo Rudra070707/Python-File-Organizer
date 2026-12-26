@@ -277,12 +277,27 @@ class AtomicJsonStore:
             StorageError: Permission, symlink, oversized-file, or I/O error.
         """
         with self._lock:
-            if safe_fs._is_link_or_junction(self.path):
-                raise StorageError(f"Refusing to read symbolic-link storage file: {self.path}")
-            if safe_fs._is_link_or_junction(self.path.parent):
+            try:
+                if safe_fs._is_link_or_junction(self.path):
+                    raise StorageError(f"Refusing to read symbolic-link storage file: {self.path}")
+            except StorageError:
+                raise
+            except OSError as error:
                 raise StorageError(
-                    f"Refusing to read from symbolic-link storage directory: {self.path.parent}"
-                )
+                    f"Could not inspect storage file {self.path}: {error}"
+                ) from error
+
+            try:
+                if safe_fs._is_link_or_junction(self.path.parent):
+                    raise StorageError(
+                        f"Refusing to read from symbolic-link storage directory: {self.path.parent}"
+                    )
+            except StorageError:
+                raise
+            except OSError as error:
+                raise StorageError(
+                    f"Could not inspect storage directory {self.path.parent}: {error}"
+                ) from error
 
             try:
                 file_stat = os.lstat(self.path)

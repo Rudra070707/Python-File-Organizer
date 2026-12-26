@@ -207,6 +207,30 @@ class TestAppDataPathsAndStorage(unittest.TestCase):
             ):
                 store.load()
 
+            # Permission error raised while inspecting symlink/junction state (Python 3.11 path).
+            with (
+                patch(
+                    "src.infrastructure.storage.safe_fs._is_link_or_junction",
+                    side_effect=PermissionError("denied"),
+                ),
+                self.assertRaises(StorageError),
+            ):
+                store.load()
+
+            def deny_parent_only(candidate: Path) -> bool:
+                if candidate == target.parent:
+                    raise PermissionError("parent denied")
+                return False
+
+            with (
+                patch(
+                    "src.infrastructure.storage.safe_fs._is_link_or_junction",
+                    side_effect=deny_parent_only,
+                ),
+                self.assertRaises(StorageError),
+            ):
+                store.load()
+
     def test_concurrent_in_process_access_is_consistent(self):
         with tempfile.TemporaryDirectory() as td:
             store = AtomicJsonStore(Path(td) / "shared.json", schema_version=1)
@@ -435,7 +459,7 @@ class TestHistoryAndPersistentUndo(unittest.TestCase):
             def fake_junction(self_path: Path) -> bool:
                 return self_path == docs
 
-            with patch.object(Path, "is_junction", autospec=True, side_effect=fake_junction):
+            with patch("src.core.safe_fs._is_junction", side_effect=fake_junction):
                 junc_result = history.undo_operation(op_id)
             self.assertFalse(junc_result.history_persisted)
             self.assertEqual(junc_result.restored_files, ())

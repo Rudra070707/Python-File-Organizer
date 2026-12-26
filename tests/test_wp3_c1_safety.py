@@ -341,7 +341,7 @@ class TestWP3C1AdversarialSafety(unittest.TestCase):
             def root_is_junction(self_path: Path) -> bool:
                 return self_path == root
 
-            with patch.object(Path, "is_junction", autospec=True, side_effect=root_is_junction):
+            with patch("src.core.safe_fs._is_junction", side_effect=root_is_junction):
                 plan = service.create_plan(root)
                 self.assertIsNone(plan.root_identity)
                 service.execute_plan(plan)

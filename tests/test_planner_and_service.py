@@ -507,7 +507,7 @@ class TestPlanner(unittest.TestCase):
             def root_only(self_path: Path) -> bool:
                 return self_path == root
 
-            with patch.object(Path, "is_junction", autospec=True, side_effect=root_only):
+            with patch("src.core.safe_fs._is_junction", side_effect=root_only):
                 ok_plan = create_organization_plan(root)
             self.assertEqual(ok_plan.ready_count, 1)
             self.assertFalse(ok_plan.has_errors)
@@ -516,7 +516,7 @@ class TestPlanner(unittest.TestCase):
             def root_and_descendant(self_path: Path) -> bool:
                 return self_path in (root, docs)
 
-            with patch.object(Path, "is_junction", autospec=True, side_effect=root_and_descendant):
+            with patch("src.core.safe_fs._is_junction", side_effect=root_and_descendant):
                 bad_plan = create_organization_plan(root)
             self.assertEqual(bad_plan.ready_count, 0)
             self.assertEqual(bad_plan.invalid_count, 1)

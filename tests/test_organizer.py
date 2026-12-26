@@ -2546,8 +2546,16 @@ class TestSafetyHelpers(unittest.TestCase):
     def test_is_link_or_junction_detects_real_path_junction(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
-            with patch("src.core.safe_fs.Path.is_junction", return_value=True):
-                self.assertTrue(_is_link_or_junction(folder))
+            if hasattr(Path, "is_junction"):
+                with patch("src.core.safe_fs.Path.is_junction", return_value=True):
+                    self.assertTrue(_is_link_or_junction(folder))
+            else:
+                fake_stat = Mock(st_file_attributes=0x400, st_reparse_tag=0xA0000003)
+                with (
+                    patch("src.core.safe_fs.os.name", "nt"),
+                    patch("src.core.safe_fs.os.lstat", return_value=fake_stat),
+                ):
+                    self.assertTrue(_is_link_or_junction(folder))
 
     def test_is_link_or_junction_returns_false_for_regular_path(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -2570,7 +2578,7 @@ class TestSafetyHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
             with (
-                patch("src.core.safe_fs.Path.is_junction", return_value=True),
+                patch("src.core.safe_fs._is_junction", return_value=True),
                 self.assertRaises(OSError) as context,
             ):
                 _safe_category_directory(folder, "Documents")
@@ -2580,7 +2588,7 @@ class TestSafetyHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = Path(temp_dir)
             with (
-                patch("src.core.safe_fs.Path.is_junction", side_effect=[False, True]),
+                patch("src.core.safe_fs._is_junction", side_effect=[False, True]),
                 self.assertRaises(OSError) as context,
             ):
                 _safe_category_directory(folder, "Documents")
@@ -3119,7 +3127,7 @@ class TestNoClobberMoveAndParentSafety(unittest.TestCase):
             def fake_junction(self_path: Path) -> bool:
                 return self_path == sub_dir
 
-            with patch.object(Path, "is_junction", autospec=True, side_effect=fake_junction):
+            with patch("src.core.safe_fs._is_junction", side_effect=fake_junction):
                 _rollback_moves([{"source": source, "destination": destination}])
                 restored = undo_organization([{"source": source, "destination": destination}])
 
@@ -3256,7 +3264,7 @@ class TestRootBoundaryIdentityAndNoFollow(unittest.TestCase):
             def fake_junction(self_path: Path) -> bool:
                 return self_path == folder
 
-            with patch.object(Path, "is_junction", autospec=True, side_effect=fake_junction):
+            with patch("src.core.safe_fs._is_junction", side_effect=fake_junction):
                 moved = organize_folder(folder)
                 self.assertEqual(len(moved), 2)
                 self.assertFalse(first.exists())
@@ -3314,10 +3322,8 @@ class TestRootBoundaryIdentityAndNoFollow(unittest.TestCase):
             self.assertTrue(source.exists())
 
             destination = create_file(docs, "doc.pdf", "organized")
-            with patch.object(
-                Path,
-                "is_junction",
-                autospec=True,
+            with patch(
+                "src.core.safe_fs._is_junction",
                 side_effect=fake_symlink_root_and_descendant,
             ):
                 restored = undo_organization(
@@ -3462,7 +3468,7 @@ class TestRootBoundaryIdentityAndNoFollow(unittest.TestCase):
                 shutil.copy2(src, dst)
                 moved_aside = folder / "moved_aside.txt"
                 os.rename(src, moved_aside)
-                Path(src).write_text("new unrelated source", encoding="utf-8")
+                source.write_text("new unrelated source", encoding="utf-8")
 
             with (
                 patch("src.core.safe_fs.os.name", "posix"),

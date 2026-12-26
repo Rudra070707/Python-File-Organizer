@@ -166,7 +166,7 @@ class TestGuiHelpers(unittest.TestCase):
             dst = dest_dir / "a.pdf"
             dst.write_text("data", encoding="utf-8")
             item = {"source": folder / "a.pdf", "destination": dst}
-            with patch.object(Path, "is_junction", return_value=True):
+            with patch("src.core.safe_fs._is_junction", return_value=True):
                 self.assertEqual(app.get_remaining_undo_items([item]), [])
 
     def test_get_remaining_undo_items_skips_symlink_parent_directory(self):
@@ -294,7 +294,7 @@ class TestGuiHelpers(unittest.TestCase):
             def fake_junction(self_path: Path) -> bool:
                 return self_path == root
 
-            with patch.object(Path, "is_junction", autospec=True, side_effect=fake_junction):
+            with patch("src.core.safe_fs._is_junction", side_effect=fake_junction):
                 self.assertEqual(app.get_remaining_undo_items([item]), [item])
 
     def test_perform_undo_forwards_last_operation_root(self):
