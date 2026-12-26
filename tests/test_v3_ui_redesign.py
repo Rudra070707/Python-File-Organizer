@@ -322,6 +322,144 @@ class TestV3AppIntegration(unittest.TestCase):
                 dup_stats = app._compute_dashboard_stats()
                 self.assertEqual(dup_stats.duplicates_identified, 2)
                 self.assertEqual(dup_stats.reclaimable_bytes, len(blob))
+
+                # Recovery-blocked state excludes cached ops from Undo count & organized stats.
+                from src.presentation.viewmodels import StartupRecoveryState
+
+                app.recovery_state = StartupRecoveryState("unresolved", "Blocked for test")
+                blocked_stats = app._compute_dashboard_stats()
+                self.assertTrue(blocked_stats.recovery_blocked)
+                self.assertEqual(blocked_stats.undo_available_count, 0)
+                self.assertEqual(blocked_stats.operations_count, 0)
+                self.assertEqual(blocked_stats.files_organized, 0)
+
+                # POSIX (unsupported Undo) excludes operations from Undo-ready count.
+                app.recovery_state = StartupRecoveryState("ok", "Ready")
+                app.platform_undo_supported = False
+                posix_stats = app._compute_dashboard_stats()
+                self.assertEqual(posix_stats.undo_available_count, 0)
+                self.assertEqual(posix_stats.recent_activities[0].status_label, "POSIX (No Undo)")
+            finally:
+                self._teardown(root, ctx, app)
+
+    def test_code_review_regressions_history_badges_toast_and_logs(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as data_dir:
+            root, ctx, app = self._create_app(data_dir)
+            try:
+                # HelpView preserves Forward history when clicking the current article again.
+                app.help_view.show_article("gs-welcome")
+                app.help_view.show_article("org-dry-run")
+                app.help_view.show_article("dup-sha256")
+                app.help_view.go_back()
+                self.assertEqual(app.help_view.current_article_id, "org-dry-run")
+                app.help_view.show_article("org-dry-run")  # re-selecting current row
+                self.assertEqual(str(app.help_view.forward_button.cget("state")), "normal")
+                app.help_view.go_forward()
+                self.assertEqual(app.help_view.current_article_id, "dup-sha256")
+
+                # Repeated theme switches keep exactly 1 embedded child canvas per badge.
+                for _ in range(4):
+                    app.apply_palette(DARK_PALETTE)
+                    app.apply_palette(LIGHT_PALETTE)
+                self.assertEqual(len(app._brand_logo.winfo_children()), 1)
+                self.assertEqual(len(app.dashboard_view._hero_emblem.winfo_children()), 1)
+                assert app.dashboard_view.kpi_organized._icon_badge is not None
+                self.assertEqual(
+                    len(app.dashboard_view.kpi_organized._icon_badge.winfo_children()), 1
+                )
+
+                # ViewHeader packs actions_frame before expanding left frame.
+                packed_order = [str(w) for w in app.rules_view.header.pack_slaves()]
+                self.assertEqual(packed_order[0], str(app.rules_view.header.actions_frame))
+
+                # Organize completion toast does NOT promise Undo on POSIX.
+                app.platform_undo_supported = False
+                with (
+                    patch("src.presentation.app.show_info"),
+                    patch.object(app, "refresh_history"),
+                    patch.object(app, "refresh_preview"),
+                ):
+                    app._handle_success("Organize", [{"source": "a", "destination": "b"}])
+                self.assertNotIn("Undo available", app.toast.current_message)
+                self.assertIn("Recorded in History", app.toast.current_message)
+
+                # _open_logs fallback surfaces info dialog when logs folder is missing.
+                logs_dir = app.settings_service.path.parent.parent / "logs"
+                captured_callbacks: list = []
+
+                def capture_about(*_args, on_open_logs=None, **_kwargs):
+                    captured_callbacks.append(on_open_logs)
+
+                real_is_dir = Path.is_dir
+                with (
+                    patch("src.presentation.app.show_about", side_effect=capture_about),
+                    patch("src.presentation.app.show_info") as mock_info,
+                    patch.object(
+                        Path,
+                        "is_dir",
+                        autospec=True,
+                        side_effect=lambda p: False if p == logs_dir else real_is_dir(p),
+                    ),
+                ):
+                    app.open_about()
+                    captured_callbacks[0]()
+                mock_info.assert_called_once()
+                self.assertIn("Logs folder", mock_info.call_args.args[2])
+
+                # _open_logs also surfaces error dialog when os.startfile fails.
+                captured_callbacks.clear()
+                with (
+                    patch("src.presentation.app.show_about", side_effect=capture_about),
+                    patch("src.presentation.app.show_error") as mock_error,
+                    patch("src.presentation.app.os.startfile", side_effect=OSError("boom")),
+                ):
+                    app.open_about()
+                    captured_callbacks[0]()
+                mock_error.assert_called_once()
+                self.assertIn("boom", mock_error.call_args.args[2])
+            finally:
+                self._teardown(root, ctx, app)
+
+    def test_custom_category_named_quarantine_not_misclassified(self):
+        from src.core.models import FolderIdentity, SourceIdentity
+        from src.services.history_service import (
+            HistoryOperationStatus,
+            MovedFileRecord,
+            OperationRecord,
+            UndoStatus,
+        )
+
+        with tempfile.TemporaryDirectory() as data_dir:
+            root, ctx, app = self._create_app(data_dir)
+            try:
+                fake_op = OperationRecord(
+                    operation_id="op-custom-cat",
+                    timestamp="2026-12-26T00:00:00+00:00",
+                    root_folder=data_dir,
+                    root_identity=FolderIdentity(dev=1, ino=2),
+                    status=HistoryOperationStatus.COMPLETED,
+                    operation_type="organize",
+                    undo_status=UndoStatus.NOT_UNDONE,
+                    moves=(
+                        MovedFileRecord(
+                            source=str(Path(data_dir) / "doc.pdf"),
+                            destination=str(Path(data_dir) / "Quarantine" / "doc.pdf"),
+                            category="Quarantine",
+                            size_bytes=512,
+                            destination_identity=SourceIdentity(
+                                dev=1, ino=3, size_bytes=512, mtime_ns=1
+                            ),
+                        ),
+                    ),
+                )
+                app._history_cache = {fake_op.operation_id: fake_op}
+                stats = app._compute_dashboard_stats()
+                self.assertEqual(stats.files_organized, 1)
+                self.assertEqual(stats.quarantined_bytes, 0)
+                self.assertEqual(stats.recent_activities[0].kind_label, "Organized")
+                self.assertEqual(stats.recent_activities[0].status_label, "Undo Ready")
             finally:
                 self._teardown(root, ctx, app)
 

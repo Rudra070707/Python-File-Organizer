@@ -81,7 +81,7 @@ class RulesView(ttk.Frame):
         )
         self.header.pack(fill="x", pady=(0, 6))
         self._subtitle_label = self.header.subtitle_label
-        self.header.bind("<Configure>", self._update_subtitle_wrap)
+        self.header._left.bind("<Configure>", self._update_subtitle_wrap)
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True)

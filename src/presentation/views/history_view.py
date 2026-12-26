@@ -192,9 +192,9 @@ class HistoryView(ttk.Frame):
             )
 
         self.tree.column("timestamp", width=148, minwidth=125, anchor="w", stretch=False)
-        self.tree.column("operation_id", width=105, minwidth=82, anchor="w", stretch=False)
+        self.tree.column("operation_id", width=118, minwidth=88, anchor="w", stretch=False)
         self.tree.column("folder", width=175, minwidth=115, anchor="w", stretch=True)
-        self.tree.column("moved", width=60, minwidth=50, anchor="e", stretch=False)
+        self.tree.column("moved", width=78, minwidth=66, anchor="e", stretch=False)
         self.tree.column("status", width=90, minwidth=72, anchor="w", stretch=False)
         self.tree.column("undo", width=122, minwidth=92, anchor="w", stretch=False)
 

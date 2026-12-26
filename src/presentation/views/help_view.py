@@ -215,9 +215,14 @@ class HelpView(ttk.Frame):
             return False
         self._current_article = article
         if push_history:
-            if self._nav_index < len(self._nav_history) - 1:
-                self._nav_history = self._nav_history[: self._nav_index + 1]
-            if not self._nav_history or self._nav_history[-1] != article.article_id:
+            current_hist_id = (
+                self._nav_history[self._nav_index]
+                if 0 <= self._nav_index < len(self._nav_history)
+                else None
+            )
+            if article.article_id != current_hist_id:
+                if self._nav_index < len(self._nav_history) - 1:
+                    self._nav_history = self._nav_history[: self._nav_index + 1]
                 self._nav_history.append(article.article_id)
                 self._nav_index = len(self._nav_history) - 1
         self._sync_nav_buttons()
@@ -395,7 +400,9 @@ class HelpView(ttk.Frame):
         self._text_wrap.configure(bg=palette.surface)
         self.reader.configure(bg=palette.surface, fg=palette.text)
         self._related_bar.configure(bg=palette.surface)
+        y_top = self.reader.yview()[0]
         self._render_article(self._current_article)
+        self.reader.yview_moveto(y_top)
 
 
 __all__ = ["HelpView"]

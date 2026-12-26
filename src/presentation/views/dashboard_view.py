@@ -44,6 +44,7 @@ class DashboardStats:
     recent_activities: tuple[RecentActivityItem, ...] = ()
     completed_steps: frozenset[str] = frozenset()
     onboarding_completed: bool = False
+    recovery_blocked: bool = False
 
 
 ONBOARDING_MILESTONES: tuple[tuple[str, str, str], ...] = (
@@ -181,6 +182,15 @@ class DashboardView(ttk.Frame):
             hero_grid, width=72, height=72, bg=palette.surface, bd=0, highlightthickness=0
         )
         self._hero_emblem.grid(row=0, column=1, sticky="e", padx=(16, 4))
+        self._hero_inner_icon = tk.Canvas(
+            self._hero_emblem,
+            width=32,
+            height=32,
+            bg=palette.accent_soft,
+            bd=0,
+            highlightthickness=0,
+        )
+        self._hero_emblem_win: int | None = None
 
         # 2. Real-data KPI Row (4 tiles)
         kpi_row = tk.Frame(self._inner, bg=palette.bg)
@@ -335,7 +345,9 @@ class DashboardView(ttk.Frame):
             anchor="w", pady=(0, 8)
         )
 
-        self._feature_tiles: list[tuple[tk.Frame, tk.Canvas, tk.Label, tk.Label, str]] = []
+        self._feature_tiles: list[
+            tuple[tk.Frame, tk.Canvas, tk.Frame, tk.Label, tk.Label, str]
+        ] = []
         features = (
             ("analytics", "Storage Analytics", "Inspect folder size & file ages", "analytics"),
             ("rules", "Custom Rules", "Sort files your exact way", "rules"),
@@ -379,18 +391,27 @@ class DashboardView(ttk.Frame):
             d_lbl.pack(fill="x")
             for w in (tile, ic, tx, t_lbl, d_lbl):
                 w.bind("<Button-1>", lambda _e, tgt=target: self._on_navigate(tgt), add="+")
-            self._feature_tiles.append((tile, ic, t_lbl, d_lbl, icon))
+            self._feature_tiles.append((tile, ic, tx, t_lbl, d_lbl, icon))
 
         self.apply_palette(palette)
         self.update_stats(self._stats)
 
     def _bind_wheel(self, canvas: tk.Canvas) -> None:
-        def on_wheel(event: tk.Event) -> None:
-            if getattr(event, "delta", 0):
-                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        toplevel = self.winfo_toplevel()
 
-        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", on_wheel))
-        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+        def on_wheel(event: tk.Event) -> None:
+            if not self.winfo_exists() or not self.winfo_ismapped():
+                return
+            delta = getattr(event, "delta", 0)
+            if not delta:
+                return
+            rx, ry = event.x_root, event.y_root
+            x0 = canvas.winfo_rootx()
+            y0 = canvas.winfo_rooty()
+            if x0 <= rx <= x0 + canvas.winfo_width() and y0 <= ry <= y0 + canvas.winfo_height():
+                canvas.yview_scroll(int(-1 * (delta / 120)), "units")
+
+        toplevel.bind("<MouseWheel>", on_wheel, add="+")
 
     def _draw_hero_emblem(self, palette: ThemePalette) -> None:
         self._hero_emblem.configure(bg=palette.surface)
@@ -398,18 +419,17 @@ class DashboardView(ttk.Frame):
         self._hero_emblem.create_oval(
             4, 4, 68, 68, fill=palette.accent_soft, outline=palette.border
         )
-        inner = tk.Canvas(
-            self._hero_emblem,
-            width=32,
-            height=32,
-            bg=palette.accent_soft,
-            bd=0,
-            highlightthickness=0,
-        )
         draw_vector_icon(
-            inner, "shield", palette.accent, size=32, stroke=2.0, bg=palette.accent_soft
+            self._hero_inner_icon,
+            "shield",
+            palette.accent,
+            size=32,
+            stroke=2.0,
+            bg=palette.accent_soft,
         )
-        self._hero_emblem.create_window(36, 36, window=inner, anchor="center")
+        self._hero_emblem_win = self._hero_emblem.create_window(
+            36, 36, window=self._hero_inner_icon, anchor="center"
+        )
 
     def _render_checklist(self) -> None:
         for child in self._cl_items_frame.winfo_children():
@@ -545,7 +565,6 @@ class DashboardView(ttk.Frame):
 
     def update_stats(self, stats: DashboardStats) -> None:
         self._stats = stats
-        self.kpi_organized.set_value(f"{stats.files_organized:,}")
         if stats.duplicates_identified is None:
             self.kpi_duplicates.set_value("\u2014", hint="Run a scan to measure")
         else:
@@ -554,16 +573,21 @@ class DashboardView(ttk.Frame):
             )
         if stats.reclaimable_bytes is not None:
             self.kpi_space.set_value(format_bytes(stats.reclaimable_bytes), hint="From latest scan")
-        elif stats.quarantined_bytes > 0:
+        elif stats.quarantined_bytes > 0 and not stats.recovery_blocked:
             self.kpi_space.set_value(
                 format_bytes(stats.quarantined_bytes), hint="Moved to quarantine"
             )
         else:
             self.kpi_space.set_value("\u2014", hint="Measured after scan")
-        self.kpi_ops.set_value(
-            f"{stats.operations_count:,}",
-            hint=f"{stats.undo_available_count:,} Undo-ready",
-        )
+        if stats.recovery_blocked:
+            self.kpi_organized.set_value("\u2014", hint="Recovery attention needed")
+            self.kpi_ops.set_value("\u2014", hint="Undo blocked")
+        else:
+            self.kpi_organized.set_value(f"{stats.files_organized:,}", hint="From saved history")
+            self.kpi_ops.set_value(
+                f"{stats.operations_count:,}",
+                hint=f"{stats.undo_available_count:,} Undo-ready",
+            )
         self._render_checklist()
         self._render_recent_activity(stats.recent_activities)
         self._update_recommendation(stats)
@@ -602,12 +626,11 @@ class DashboardView(ttk.Frame):
         self._next_lbl.configure(bg=palette.surface, fg=palette.text_secondary)
         self._explore_card.apply_palette(palette)
 
-        for tile, ic, t_lbl, d_lbl, icon_name in self._feature_tiles:
+        for tile, ic, tx, t_lbl, d_lbl, icon_name in self._feature_tiles:
             tile.configure(bg=palette.surface_alt, highlightbackground=palette.border)
+            tx.configure(bg=palette.surface_alt)
             t_lbl.configure(bg=palette.surface_alt, fg=palette.text)
             d_lbl.configure(bg=palette.surface_alt, fg=palette.text_muted)
-            tx = t_lbl.master
-            tx.configure(bg=palette.surface_alt)
             draw_vector_icon(
                 ic, icon_name, palette.accent, size=18, stroke=1.6, bg=palette.surface_alt
             )

@@ -200,11 +200,16 @@ class StatCard(CardFrame):
         self.caption_label.pack(fill="x", pady=(2, 0))
 
         self._icon_badge: tk.Canvas | None = None
+        self._inner_icon: tk.Canvas | None = None
         if icon_name:
             self._icon_badge = tk.Canvas(
                 top, width=36, height=36, bg=palette.surface, bd=0, highlightthickness=0
             )
             self._icon_badge.pack(side="right", padx=(8, 0), anchor="n")
+            bg_tint, _fg = self._tone_colors(palette)
+            self._inner_icon = tk.Canvas(
+                self._icon_badge, width=18, height=18, bg=bg_tint, bd=0, highlightthickness=0
+            )
             self._draw_icon_badge(palette)
 
         self._hint_label: tk.Label | None = None
@@ -226,6 +231,9 @@ class StatCard(CardFrame):
             if self._icon_badge is not None:
                 self._icon_badge.configure(cursor="hand2")
                 self._icon_badge.bind("<Button-1>", lambda _e: on_click(), add="+")
+            if self._inner_icon is not None:
+                self._inner_icon.configure(cursor="hand2")
+                self._inner_icon.bind("<Button-1>", lambda _e: on_click(), add="+")
 
     def _tone_colors(self, palette: ThemePalette) -> tuple[str, str]:
         if self._icon_tone == "success":
@@ -239,19 +247,15 @@ class StatCard(CardFrame):
         return palette.accent_soft, palette.accent
 
     def _draw_icon_badge(self, palette: ThemePalette) -> None:
-        if self._icon_badge is None or not self._icon_name:
+        if self._icon_badge is None or self._inner_icon is None or not self._icon_name:
             return
         bg_tint, fg = self._tone_colors(palette)
         self._icon_badge.configure(bg=palette.surface)
         self._icon_badge.delete("all")
         pts = _rounded_rect_points(1, 1, 35, 35, 9)
         self._icon_badge.create_polygon(pts, smooth=True, splinesteps=12, fill=bg_tint, outline="")
-        # Draw icon centered via a small offset helper
-        inner = tk.Canvas(
-            self._icon_badge, width=18, height=18, bg=bg_tint, bd=0, highlightthickness=0
-        )
-        draw_vector_icon(inner, self._icon_name, fg, size=18, stroke=1.6, bg=bg_tint)
-        self._icon_badge.create_window(18, 18, window=inner, anchor="center")
+        draw_vector_icon(self._inner_icon, self._icon_name, fg, size=18, stroke=1.6, bg=bg_tint)
+        self._icon_badge.create_window(18, 18, window=self._inner_icon, anchor="center")
 
     def set_value(self, value: str, *, hint: str | None = None) -> None:
         self._value_var.set(value)
@@ -508,17 +512,24 @@ class ViewHeader(tk.Frame):
         self._palette = palette
         self._on_context_help = on_context_help
 
+        # Reserve right-side action controls BEFORE expanding text so `?` never clips.
+        self.actions_frame = tk.Frame(self, bg=palette.bg, bd=0)
+        self.actions_frame.pack(side="right", anchor="ne", pady=(4, 0), padx=(10, 0))
+
         left = tk.Frame(self, bg=palette.bg, bd=0)
         left.pack(side="left", fill="x", expand=True)
         self._left = left
 
         self.title_label = ttk.Label(left, text=title, style="Title.TLabel")
         self.title_label.pack(anchor="w")
-        self.subtitle_label = ttk.Label(left, text=subtitle, style="Subtitle.TLabel")
+        self.subtitle_label = ttk.Label(
+            left, text=subtitle, style="Subtitle.TLabel", wraplength=640, justify="left"
+        )
         self.subtitle_label.pack(anchor="w", pady=(2, 0))
-
-        self.actions_frame = tk.Frame(self, bg=palette.bg, bd=0)
-        self.actions_frame.pack(side="right", anchor="ne", pady=(4, 0))
+        left.bind(
+            "<Configure>",
+            lambda e: self.subtitle_label.configure(wraplength=max(200, e.width - 8)),
+        )
 
         self.help_button: tk.Button | None = None
         if on_context_help is not None:
@@ -757,6 +768,9 @@ class EmptyState(tk.Frame):
 
         self._badge = tk.Canvas(self, width=48, height=48, bg=bg, bd=0, highlightthickness=0)
         self._badge.pack(pady=(0, 10))
+        self._badge_inner = tk.Canvas(
+            self._badge, width=22, height=22, bg=palette.accent_soft, bd=0, highlightthickness=0
+        )
         self._title_lbl = tk.Label(
             self,
             text=title,
@@ -791,13 +805,15 @@ class EmptyState(tk.Frame):
         self._badge.create_polygon(
             pts, smooth=True, splinesteps=12, fill=palette.accent_soft, outline=""
         )
-        inner = tk.Canvas(
-            self._badge, width=22, height=22, bg=palette.accent_soft, bd=0, highlightthickness=0
-        )
         draw_vector_icon(
-            inner, self._icon_name, palette.accent, size=22, stroke=1.7, bg=palette.accent_soft
+            self._badge_inner,
+            self._icon_name,
+            palette.accent,
+            size=22,
+            stroke=1.7,
+            bg=palette.accent_soft,
         )
-        self._badge.create_window(24, 24, window=inner, anchor="center")
+        self._badge.create_window(24, 24, window=self._badge_inner, anchor="center")
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette

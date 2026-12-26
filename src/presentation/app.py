@@ -492,6 +492,14 @@ class FileOrganizerV2App:
             brand_frame, width=32, height=32, bg=self.palette.sidebar_bg, bd=0, highlightthickness=0
         )
         self._brand_logo.pack(side="left", padx=(0, 10))
+        self._brand_inner_icon = tk.Canvas(
+            self._brand_logo,
+            width=16,
+            height=16,
+            bg=self.palette.accent,
+            bd=0,
+            highlightthickness=0,
+        )
         self._draw_brand_logo(self.palette)
 
         brand_text = tk.Frame(brand_frame, bg=self.palette.sidebar_bg)
@@ -792,11 +800,10 @@ class FileOrganizerV2App:
         self._brand_logo.configure(bg=palette.sidebar_bg)
         self._brand_logo.delete("all")
         self._brand_logo.create_oval(1, 1, 31, 31, fill=palette.accent, outline="")
-        inner = tk.Canvas(
-            self._brand_logo, width=16, height=16, bg=palette.accent, bd=0, highlightthickness=0
+        draw_vector_icon(
+            self._brand_inner_icon, "folder", "#FFFFFF", size=16, stroke=1.6, bg=palette.accent
         )
-        draw_vector_icon(inner, "folder", "#FFFFFF", size=16, stroke=1.6, bg=palette.accent)
-        self._brand_logo.create_window(16, 16, window=inner, anchor="center")
+        self._brand_logo.create_window(16, 16, window=self._brand_inner_icon, anchor="center")
 
     def _style_sidebar_footer(self, palette: ThemePalette) -> None:
         self._sidebar_footer.configure(bg=palette.sidebar_bg)
@@ -867,6 +874,7 @@ class FileOrganizerV2App:
             self._show_global_banner(self.recovery_state.message, kind=kind)
             self.history_view.show_unavailable(self.recovery_state.message)
             self.duplicates_view.set_recovery_blocked(True)
+            self.refresh_dashboard()
             self.status_var.set("Recovery attention required")
             return
 
@@ -883,29 +891,34 @@ class FileOrganizerV2App:
     # ================================================================
 
     def _compute_dashboard_stats(self) -> DashboardStats:
-        records = list(self._history_cache.values())
+        blocked = self.recovery_state.is_blocked
+        records = [] if blocked else list(self._history_cache.values())
         files_organized = 0
         quarantined_bytes = 0
         undo_ready = 0
         activities: list[RecentActivityItem] = []
 
         for rec in records:
-            is_quarantine = any(m.category == "Quarantine" for m in rec.moves)
+            is_quarantine = rec.operation_type == "quarantine"
             if is_quarantine:
                 for m in rec.moves:
                     if not m.undone and m.size_bytes is not None:
                         quarantined_bytes += m.size_bytes
             else:
                 files_organized += sum(1 for m in rec.moves if not m.undone)
-            if (
-                self.platform_undo_supported
-                and rec.undo_status in (UndoStatus.NOT_UNDONE, UndoStatus.PARTIALLY_UNDONE)
-                and rec.root_identity is not None
-            ):
+            if self.platform_undo_supported and not blocked and rec.can_undo:
                 undo_ready += 1
 
         for rec in records[:6]:
-            is_quarantine = any(m.category == "Quarantine" for m in rec.moves)
+            is_quarantine = rec.operation_type == "quarantine"
+            if blocked:
+                status_label = "Blocked"
+            elif not self.platform_undo_supported:
+                status_label = "POSIX (No Undo)"
+            elif rec.can_undo:
+                status_label = "Undo Ready"
+            else:
+                status_label = rec.undo_status.value.replace("_", " ").title()
             activities.append(
                 RecentActivityItem(
                     operation_id=rec.operation_id,
@@ -913,7 +926,7 @@ class FileOrganizerV2App:
                     folder_name=Path(rec.root_folder).name or rec.root_folder,
                     timestamp=rec.timestamp,
                     file_count=len(rec.moves),
-                    status_label=rec.undo_status.value.replace("_", " ").title(),
+                    status_label=status_label,
                 )
             )
 
@@ -937,6 +950,7 @@ class FileOrganizerV2App:
             recent_activities=tuple(activities),
             completed_steps=frozenset(self.settings.onboarding_steps),
             onboarding_completed=self.settings.onboarding_completed,
+            recovery_blocked=blocked,
         )
 
     def refresh_dashboard(self) -> None:
@@ -996,11 +1010,20 @@ class FileOrganizerV2App:
 
     def open_data_folder(self) -> None:
         data_dir = self.settings_service.path.parent.parent
-        with contextlib.suppress(OSError):
-            if hasattr(os, "startfile"):
+        if not data_dir.is_dir():
+            show_info(
+                self.root,
+                "Data Folder",
+                f"Application data folder has not been created yet:\n{data_dir}",
+            )
+            return
+        if hasattr(os, "startfile"):
+            try:
                 os.startfile(str(data_dir))  # type: ignore[attr-defined]
-                return
-        self.toast.show(f"Data folder: {data_dir}", kind="info", duration_ms=5000)
+            except OSError as error:
+                show_error(self.root, "Open Folder Error", f"Could not open data folder:\n{error}")
+        else:
+            show_info(self.root, "Data Folder", f"Application data folder:\n{data_dir}")
 
     def open_about(self) -> None:
         data_dir = self.settings_service.path.parent.parent
@@ -1008,9 +1031,26 @@ class FileOrganizerV2App:
 
         def _open_logs() -> None:
             logs_dir = data_dir / "logs"
-            with contextlib.suppress(OSError):
-                if hasattr(os, "startfile") and logs_dir.is_dir():
+            if not logs_dir.is_dir():
+                show_info(
+                    self.root,
+                    "Logs Folder",
+                    f"Logs folder is not available yet.\nExpected path:\n{logs_dir}",
+                )
+                return
+            if hasattr(os, "startfile"):
+                try:
                     os.startfile(str(logs_dir))  # type: ignore[attr-defined]
+                except OSError as error:
+                    show_error(
+                        self.root,
+                        "Open Logs Folder Error",
+                        f"Could not open logs folder ({logs_dir}):\n{error}",
+                    )
+            else:
+                show_info(
+                    self.root, "Logs Folder", f"Logs folder:\n{logs_dir}\nLog file:\n{log_file}"
+                )
 
         show_about(
             self.root,
@@ -2397,7 +2437,9 @@ class FileOrganizerV2App:
                 error=error,
             )
             self._show_global_banner(self.recovery_state.message, kind="error")
+            self._history_cache.clear()
             self.history_view.show_unavailable(self.recovery_state.message)
+            self.refresh_dashboard()
             return
 
         self._history_cache = {rec.operation_id: rec for rec in records}
@@ -2696,8 +2738,13 @@ class FileOrganizerV2App:
             self.organize_view.set_workflow_step(4)
             self._mark_onboarding_step("first_action")
             self.status_var.set(f"Organized {moved_count} file(s).")
+            undo_note = (
+                "Undo available in History."
+                if (self.platform_undo_supported and not self.recovery_state.is_blocked)
+                else "Recorded in History."
+            )
             self.toast.show(
-                f"Organized {moved_count} file(s) — Undo available in History.",
+                f"Organized {moved_count} file(s) — {undo_note}",
                 kind="success",
             )
             show_info(

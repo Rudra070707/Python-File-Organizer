@@ -71,7 +71,7 @@ class ProfilesView(ttk.Frame):
         )
         self.header.pack(fill="x", pady=(0, 8))
         self._subtitle = self.header.subtitle_label
-        self.header.bind("<Configure>", self._update_subtitle_wrap)
+        self.header._left.bind("<Configure>", self._update_subtitle_wrap)
 
         # Two compact toolbar rows so every control remains accessible at 900x620.
         toolbar = ttk.Frame(self, style="TFrame")

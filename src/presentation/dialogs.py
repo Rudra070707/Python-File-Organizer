@@ -989,6 +989,14 @@ class OnboardingDialog(tk.Toplevel):
             self._card, width=56, height=56, bg=palette.surface, bd=0, highlightthickness=0
         )
         self._icon_canvas.pack(pady=(4, 12))
+        self._icon_inner = tk.Canvas(
+            self._icon_canvas,
+            width=26,
+            height=26,
+            bg=palette.accent_soft,
+            bd=0,
+            highlightthickness=0,
+        )
 
         self._title_lbl = tk.Label(
             self._card,
@@ -1042,11 +1050,10 @@ class OnboardingDialog(tk.Toplevel):
         p = self._palette
         self._icon_canvas.delete("all")
         self._icon_canvas.create_oval(2, 2, 54, 54, fill=p.accent_soft, outline=p.border)
-        inner = tk.Canvas(
-            self._icon_canvas, width=26, height=26, bg=p.accent_soft, bd=0, highlightthickness=0
+        draw_vector_icon(
+            self._icon_inner, icon_name, p.accent, size=26, stroke=1.8, bg=p.accent_soft
         )
-        draw_vector_icon(inner, icon_name, p.accent, size=26, stroke=1.8, bg=p.accent_soft)
-        self._icon_canvas.create_window(28, 28, window=inner, anchor="center")
+        self._icon_canvas.create_window(28, 28, window=self._icon_inner, anchor="center")
 
         self._title_lbl.configure(text=title)
         self._sub_lbl.configure(text=subtitle)
@@ -1054,7 +1061,8 @@ class OnboardingDialog(tk.Toplevel):
 
         self._dots.delete("all")
         n = len(self.SLIDES)
-        cx0 = 250 - (n - 1) * 10
+        dot_w = max(self._dots.winfo_width(), 508)
+        cx0 = (dot_w / 2.0) - (n - 1) * 10
         for i in range(n):
             cx = cx0 + i * 20
             color = p.accent if i == self._index else p.border_strong
