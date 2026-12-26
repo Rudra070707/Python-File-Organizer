@@ -332,6 +332,17 @@ class TestV3AppIntegration(unittest.TestCase):
                 self.assertEqual(blocked_stats.undo_available_count, 0)
                 self.assertEqual(blocked_stats.operations_count, 0)
                 self.assertEqual(blocked_stats.files_organized, 0)
+                app.dashboard_view.update_stats(blocked_stats)
+                from src.presentation.widgets import EmptyState
+
+                empty_children = app.dashboard_view._recent_body.winfo_children()
+                self.assertEqual(len(empty_children), 1)
+                self.assertIsInstance(empty_children[0], EmptyState)
+                assert isinstance(empty_children[0], EmptyState)
+                self.assertIn(
+                    "Recovery attention required",
+                    empty_children[0]._title_lbl.cget("text"),
+                )
 
                 # POSIX (unsupported Undo) excludes operations from Undo-ready count.
                 app.recovery_state = StartupRecoveryState("ok", "Ready")
@@ -460,6 +471,42 @@ class TestV3AppIntegration(unittest.TestCase):
                 self.assertEqual(stats.quarantined_bytes, 0)
                 self.assertEqual(stats.recent_activities[0].kind_label, "Organized")
                 self.assertEqual(stats.recent_activities[0].status_label, "Undo Ready")
+
+                # Duplicate quarantine records use QUARANTINE_OPERATION_TYPE ("duplicate_quarantine").
+                from src.core.quarantine import QUARANTINE_OPERATION_TYPE
+
+                q_op = OperationRecord(
+                    operation_id="quarantine-001",
+                    timestamp="2026-12-26T00:01:00+00:00",
+                    root_folder=data_dir,
+                    root_identity=FolderIdentity(dev=1, ino=2),
+                    status=HistoryOperationStatus.COMPLETED,
+                    operation_type=QUARANTINE_OPERATION_TYPE,
+                    undo_status=UndoStatus.NOT_UNDONE,
+                    moves=(
+                        MovedFileRecord(
+                            source=str(Path(data_dir) / "dup_copy.bin"),
+                            destination=str(
+                                Path(data_dir) / ".file_organizer_quarantine" / "dup_copy.bin"
+                            ),
+                            category="Duplicates",
+                            size_bytes=2048,
+                            destination_identity=SourceIdentity(
+                                dev=1, ino=4, size_bytes=2048, mtime_ns=2
+                            ),
+                        ),
+                    ),
+                )
+                app._history_cache = {q_op.operation_id: q_op}
+                app._last_duplicate_scan = None
+                q_stats = app._compute_dashboard_stats()
+                self.assertEqual(q_stats.files_organized, 0)
+                self.assertEqual(q_stats.quarantined_bytes, 2048)
+                self.assertEqual(q_stats.recent_activities[0].kind_label, "Quarantine")
+                app.dashboard_view.update_stats(q_stats)
+                self.assertEqual(
+                    app.dashboard_view.kpi_space._hint_var.get(), "Moved to quarantine"
+                )
             finally:
                 self._teardown(root, ctx, app)
 

@@ -479,19 +479,34 @@ class DashboardView(ttk.Frame):
             child.destroy()
         p = self._palette
         if not items:
-            empty = EmptyState(
-                self._recent_body,
-                p,
-                icon_name="organize",
-                title="No activity yet",
-                description=(
-                    "Once you organize a folder or quarantine duplicates, your real "
-                    "operation history will appear right here."
-                ),
-                cta_text="Organize Your First Folder",
-                on_cta=lambda: self._on_navigate("organize"),
-                surface_bg=True,
-            )
+            if self._stats.recovery_blocked:
+                empty = EmptyState(
+                    self._recent_body,
+                    p,
+                    icon_name="warning",
+                    title="Recovery attention required",
+                    description=(
+                        "History and Undo are paused to protect your files. "
+                        "Open History to review the recovery warning."
+                    ),
+                    cta_text="Open History",
+                    on_cta=lambda: self._on_navigate("history"),
+                    surface_bg=True,
+                )
+            else:
+                empty = EmptyState(
+                    self._recent_body,
+                    p,
+                    icon_name="organize",
+                    title="No activity yet",
+                    description=(
+                        "Once you organize a folder or quarantine duplicates, your real "
+                        "operation history will appear right here."
+                    ),
+                    cta_text="Organize Your First Folder",
+                    on_cta=lambda: self._on_navigate("organize"),
+                    surface_bg=True,
+                )
             empty.pack(fill="both", expand=True)
             return
 
@@ -534,7 +549,7 @@ class DashboardView(ttk.Frame):
                 anchor="w",
             )
             meta_lbl.pack(fill="x", pady=(2, 0))
-            for w in (row, top, title_lbl, meta_lbl):
+            for w in (row, top, title_lbl, badge, meta_lbl):
                 w.bind("<Button-1>", lambda _e: self._on_navigate("history"), add="+")
 
     def _update_recommendation(self, stats: DashboardStats) -> None:

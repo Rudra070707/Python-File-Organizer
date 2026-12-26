@@ -34,6 +34,7 @@ if __package__ and "." in __package__:
         profile_name_key,
     )
     from ..core.quarantine import (
+        QUARANTINE_OPERATION_TYPE,
         QuarantineError,
         QuarantineExecutionError,
         QuarantineResult,
@@ -103,6 +104,7 @@ else:
         profile_name_key,
     )
     from core.quarantine import (
+        QUARANTINE_OPERATION_TYPE,
         QuarantineError,
         QuarantineExecutionError,
         QuarantineResult,
@@ -899,7 +901,7 @@ class FileOrganizerV2App:
         activities: list[RecentActivityItem] = []
 
         for rec in records:
-            is_quarantine = rec.operation_type == "quarantine"
+            is_quarantine = rec.operation_type == QUARANTINE_OPERATION_TYPE
             if is_quarantine:
                 for m in rec.moves:
                     if not m.undone and m.size_bytes is not None:
@@ -910,7 +912,7 @@ class FileOrganizerV2App:
                 undo_ready += 1
 
         for rec in records[:6]:
-            is_quarantine = rec.operation_type == "quarantine"
+            is_quarantine = rec.operation_type == QUARANTINE_OPERATION_TYPE
             if blocked:
                 status_label = "Blocked"
             elif not self.platform_undo_supported:
