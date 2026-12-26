@@ -1,0 +1,330 @@
+"""Comprehensive automated tests for the v3.0.0 UI/UX redesign."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+
+from src.core.models import DuplicateStrategy
+from src.presentation import DARK_PALETTE, LIGHT_PALETTE, FileOrganizerV2App, build_startup_context
+from src.presentation.dialogs import AboutDialog, ContextHelpDialog, OnboardingDialog
+from src.presentation.help_content import (
+    CONTEXT_HELP,
+    HELP_ARTICLES,
+    HELP_CATEGORIES,
+    get_article,
+    search_articles,
+)
+from src.presentation.motion import AnimationManager, ease_out_cubic, lerp_hex
+from src.services.history_service import HistoryService
+from src.services.organizer_service import OrganizerService
+from src.services.settings_service import AppSettings, SettingsService, ThemePreference
+
+
+def _close_logger(logger: logging.Logger) -> None:
+    for handler in list(logger.handlers):
+        handler.close()
+        logger.removeHandler(handler)
+
+
+class TestV3SettingsCompatibility(unittest.TestCase):
+    """Backward compatibility for v1 settings.json and validation of v3 preferences."""
+
+    def test_loads_legacy_v2_settings_json_with_safe_defaults(self):
+        with tempfile.TemporaryDirectory() as td:
+            svc = SettingsService(base_dir=td)
+            svc.path.parent.mkdir(parents=True, exist_ok=True)
+            svc.path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "data": {
+                            "last_folder": r"C:\Demo",
+                            "duplicate_strategy": "skip",
+                            "theme": "dark",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            loaded = svc.load()
+            self.assertEqual(loaded.last_folder, r"C:\Demo")
+            self.assertEqual(loaded.duplicate_strategy, DuplicateStrategy.SKIP)
+            self.assertEqual(loaded.theme, ThemePreference.DARK)
+            self.assertFalse(loaded.reduced_motion)
+            self.assertFalse(loaded.onboarding_completed)
+            self.assertEqual(loaded.onboarding_steps, ())
+
+    def test_round_trip_and_validation_of_v3_preferences(self):
+        with tempfile.TemporaryDirectory() as td:
+            svc = SettingsService(base_dir=td)
+            updated = svc.update(
+                reduced_motion=True,
+                onboarding_completed=True,
+                onboarding_steps=("select_folder", "visit_help", "select_folder"),
+            )
+            self.assertTrue(updated.reduced_motion)
+            self.assertTrue(updated.onboarding_completed)
+            self.assertEqual(updated.onboarding_steps, ("select_folder", "visit_help"))
+
+            reloaded = SettingsService(base_dir=td).load()
+            self.assertEqual(reloaded, updated)
+
+            with self.assertRaises(ValueError):
+                AppSettings(reduced_motion="yes")  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                AppSettings(onboarding_completed=1)  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                AppSettings(onboarding_steps=("ok", ""))
+
+
+class TestV3MotionAndHelpers(unittest.TestCase):
+    def test_easing_and_color_interpolation(self):
+        self.assertEqual(ease_out_cubic(0.0), 0.0)
+        self.assertEqual(ease_out_cubic(1.0), 1.0)
+        self.assertGreater(ease_out_cubic(0.5), 0.5)
+        self.assertEqual(lerp_hex("#000000", "#ffffff", 0.0), "#000000")
+        self.assertEqual(lerp_hex("#000000", "#ffffff", 1.0), "#ffffff")
+        self.assertEqual(lerp_hex("#000000", "#ffffff", 0.5), "#808080")
+        self.assertEqual(lerp_hex("invalid", "#ffffff", 0.9), "#ffffff")
+
+    def test_animation_manager_reduced_motion_snaps_immediately(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        root.withdraw()
+        try:
+            mgr = AnimationManager(root, reduced_motion=True)
+            frames: list[float] = []
+            done_called = []
+            mgr.animate_value(
+                "test",
+                0.0,
+                1.0,
+                duration_ms=200,
+                on_frame=frames.append,
+                on_done=lambda: done_called.append(True),
+            )
+            self.assertEqual(frames, [1.0])
+            self.assertEqual(done_called, [True])
+            self.assertEqual(mgr._jobs, {})
+
+            mgr.set_reduced_motion(False)
+            mgr.schedule("pending", 5000, lambda: None)
+            self.assertIn("pending", mgr._jobs)
+            mgr.dispose()
+            self.assertEqual(mgr._jobs, {})
+        finally:
+            root.destroy()
+
+
+class TestV3HelpKnowledgeBase(unittest.TestCase):
+    def test_all_required_categories_and_context_help_valid(self):
+        expected = {
+            "Getting Started",
+            "Organize Files",
+            "Duplicate Finder",
+            "Undo and History",
+            "Analytics",
+            "Profiles and Rules",
+            "Settings",
+            "Privacy and Safety",
+            "Troubleshooting",
+            "Glossary",
+        }
+        self.assertTrue(expected.issubset(set(HELP_CATEGORIES)))
+        covered = {a.category for a in HELP_ARTICLES}
+        self.assertEqual(covered, set(HELP_CATEGORIES))
+
+        for article in HELP_ARTICLES:
+            for rel in article.related:
+                self.assertIsNotNone(
+                    get_article(rel), f"Broken related id {rel!r} in {article.article_id}"
+                )
+
+        for view_key in (
+            "dashboard",
+            "organize",
+            "analytics",
+            "duplicates",
+            "history",
+            "profiles",
+            "rules",
+            "help",
+            "settings",
+        ):
+            self.assertIn(view_key, CONTEXT_HELP)
+            entry = CONTEXT_HELP[view_key]
+            self.assertTrue(entry.what_it_does)
+            self.assertTrue(entry.why_it_exists)
+            self.assertGreaterEqual(len(entry.how_to_use), 1)
+            self.assertTrue(entry.what_happens)
+            self.assertTrue(entry.precautions)
+            self.assertIsNotNone(get_article(entry.article_id))
+
+    def test_search_articles_matches_keywords_and_categories(self):
+        sha_hits = search_articles("SHA-256")
+        self.assertTrue(any(a.article_id == "dup-sha256" for a in sha_hits))
+
+        glossary_only = search_articles("no-clobber", category="Glossary")
+        self.assertEqual([a.article_id for a in glossary_only], ["gl-glossary"])
+
+        self.assertEqual(search_articles("xyznonexistenttoken999"), [])
+
+
+class TestV3AppIntegration(unittest.TestCase):
+    def _create_app(self, data_dir: str):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        root.withdraw()
+        ctx = build_startup_context(base_dir=data_dir)
+        app = FileOrganizerV2App(root, ctx)
+        return root, ctx, app
+
+    def _teardown(self, root: tk.Tk, ctx, app: FileOrganizerV2App) -> None:
+        if app._active_worker is not None:
+            app._active_worker.join(timeout=3.0)
+        app.animation.dispose()
+        if app._poll_job is not None:
+            with contextlib.suppress(tk.TclError):
+                root.after_cancel(app._poll_job)
+            app._poll_job = None
+        root.destroy()
+        _close_logger(ctx.logger)
+
+    def test_all_nine_routes_theme_toggle_reduced_motion_and_help(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, ctx, app = self._create_app(td)
+            try:
+                self.assertEqual(app.current_view_name, "dashboard")
+                for route in (
+                    "dashboard",
+                    "organize",
+                    "analytics",
+                    "duplicates",
+                    "history",
+                    "profiles",
+                    "rules",
+                    "help",
+                    "settings",
+                ):
+                    app.show_view(route)
+                    self.assertEqual(app.current_view_name, route)
+
+                # Visiting Help recorded onboarding milestone honestly.
+                self.assertIn("visit_help", app.settings.onboarding_steps)
+
+                # Help search & Back/Forward history navigation.
+                app.help_view.show_article("gs-welcome")
+                app.help_view.show_article("dup-sha256")
+                self.assertEqual(app.help_view.current_article_id, "dup-sha256")
+                app.help_view.go_back()
+                self.assertEqual(app.help_view.current_article_id, "gs-welcome")
+                app.help_view.go_forward()
+                self.assertEqual(app.help_view.current_article_id, "dup-sha256")
+
+                # Quick Light <-> Dark theme toggle persists cleanly.
+                initial_name = app.palette.name
+                app.toggle_theme_quick()
+                self.assertNotEqual(app.palette.name, initial_name)
+                expected_palette = DARK_PALETTE if initial_name == "light" else LIGHT_PALETTE
+                self.assertEqual(app.palette, expected_palette)
+
+                # Reduced motion toggle persists and disables animation manager.
+                app.set_reduced_motion(True)
+                self.assertTrue(app.animation.reduced_motion)
+                self.assertTrue(SettingsService(base_dir=td).load().reduced_motion)
+
+                # Progressive disclosure collapsible filter toggle on Organize view.
+                self.assertFalse(app.organize_view._filter_section.expanded)
+                app.organize_view._filter_section.toggle()
+                self.assertTrue(app.organize_view._filter_section.expanded)
+
+                # Toast show & hide cleanly.
+                app.toast.show("Saved!", kind="success", duration_ms=0)
+                self.assertTrue(app.toast.visible)
+                self.assertEqual(app.toast.current_message, "Saved!")
+                app.toast.hide()
+                self.assertFalse(app.toast.visible)
+
+                # Modal dialogs construct cleanly across themes.
+                ctx_dlg = ContextHelpDialog(root, app.palette, CONTEXT_HELP["organize"])
+                self.assertIn("Organize", ctx_dlg.title())
+                ctx_dlg.destroy()
+
+                tour_dlg = OnboardingDialog(root, app.palette)
+                self.assertEqual(tour_dlg._index, 0)
+                tour_dlg._next()
+                self.assertEqual(tour_dlg._index, 1)
+                tour_dlg._back()
+                self.assertEqual(tour_dlg._index, 0)
+                tour_dlg.destroy()
+
+                about_dlg = AboutDialog(
+                    root,
+                    app.palette,
+                    version="3.0.0.dev0",
+                    data_dir=td,
+                    log_file=str(Path(td) / "logs" / "file-organizer.log"),
+                    platform_undo_supported=True,
+                )
+                self.assertIn("About", about_dlg.title())
+                about_dlg.destroy()
+            finally:
+                self._teardown(root, ctx, app)
+
+    def test_dashboard_stats_reflect_real_history_only(self):
+        with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as work_dir:
+            work = Path(work_dir)
+            (work / "report.pdf").write_text("pdf", encoding="utf-8")
+            (work / "photo.jpg").write_text("jpg", encoding="utf-8")
+
+            root, ctx, app = self._create_app(data_dir)
+            try:
+                # Fresh install shows zero organized & unmeasured duplicates ("—").
+                empty_stats = app._compute_dashboard_stats()
+                self.assertEqual(empty_stats.files_organized, 0)
+                self.assertIsNone(empty_stats.duplicates_identified)
+                self.assertIsNone(empty_stats.reclaimable_bytes)
+                self.assertEqual(empty_stats.operations_count, 0)
+
+                # Run one real organization and confirm dashboard stats match disk history.
+                hist = HistoryService(base_dir=data_dir)
+                svc = OrganizerService(history_service=hist)
+                plan = svc.create_plan(work)
+                svc.execute_plan(plan)
+
+                app.refresh_history()
+                real_stats = app._compute_dashboard_stats()
+                self.assertEqual(real_stats.files_organized, 2)
+                self.assertEqual(real_stats.operations_count, 1)
+                self.assertEqual(len(real_stats.recent_activities), 1)
+                self.assertEqual(real_stats.recent_activities[0].file_count, 2)
+
+                # Real DuplicateScanResult populates duplicates & reclaimable bytes.
+                dup_dir = work / "DupScan"
+                dup_dir.mkdir()
+                blob = b"EXACT-DUPLICATE-" * 128
+                (dup_dir / "copy1.bin").write_bytes(blob)
+                (dup_dir / "copy2.bin").write_bytes(blob)
+                from src.services.duplicate_service import DuplicateService
+
+                dup_res = DuplicateService().scan_folder(dup_dir, recursive=False)
+                app._last_duplicate_scan = dup_res
+                dup_stats = app._compute_dashboard_stats()
+                self.assertEqual(dup_stats.duplicates_identified, 2)
+                self.assertEqual(dup_stats.reclaimable_bytes, len(blob))
+            finally:
+                self._teardown(root, ctx, app)
+
+
+if __name__ == "__main__":
+    unittest.main()

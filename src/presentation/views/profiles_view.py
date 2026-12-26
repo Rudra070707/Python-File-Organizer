@@ -14,7 +14,7 @@ if __package__ and __package__.count(".") >= 2:
     )
     from ..theme import ThemePalette, get_mono_font
     from ..viewmodels import format_profile_details, format_profile_rows
-    from ..widgets import CardFrame, StatusBanner
+    from ..widgets import CardFrame, StatusBanner, ViewHeader
 else:
     from core.profiles import (
         ActiveProfileState,
@@ -23,7 +23,7 @@ else:
     )
     from presentation.theme import ThemePalette, get_mono_font
     from presentation.viewmodels import format_profile_details, format_profile_rows
-    from presentation.widgets import CardFrame, StatusBanner
+    from presentation.widgets import CardFrame, StatusBanner, ViewHeader
 
 
 class ProfilesView(ttk.Frame):
@@ -43,6 +43,7 @@ class ProfilesView(ttk.Frame):
         on_import: Callable[[], None] | None = None,
         on_export: Callable[[str], None] | None = None,
         on_install_starters: Callable[[], None] | None = None,
+        on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
@@ -58,21 +59,19 @@ class ProfilesView(ttk.Frame):
         self._active_state: ActiveProfileState | None = None
         self._profiles_by_id: dict[str, OrganizationProfile] = {}
 
-        header = ttk.Frame(self, style="TFrame")
-        header.pack(fill="x", pady=(0, 8))
-        ttk.Label(header, text="Organization Profiles", style="Title.TLabel").pack(anchor="w")
-        self._subtitle = ttk.Label(
-            header,
-            text=(
+        self.header = ViewHeader(
+            self,
+            palette,
+            title="Organization Profiles",
+            subtitle=(
                 "Save reusable rule configurations, switch between workflows, "
                 "and import or export portable JSON profiles."
             ),
-            style="Subtitle.TLabel",
-            wraplength=640,
-            justify="left",
+            on_context_help=on_context_help,
         )
-        self._subtitle.pack(anchor="w", pady=(2, 0))
-        header.bind("<Configure>", self._update_subtitle_wrap)
+        self.header.pack(fill="x", pady=(0, 8))
+        self._subtitle = self.header.subtitle_label
+        self.header.bind("<Configure>", self._update_subtitle_wrap)
 
         # Two compact toolbar rows so every control remains accessible at 900x620.
         toolbar = ttk.Frame(self, style="TFrame")
@@ -416,6 +415,7 @@ class ProfilesView(ttk.Frame):
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
+        self.header.apply_palette(palette)
         self.banner.apply_palette(palette)
         self._table_card.apply_palette(palette)
         self._details_card.apply_palette(palette)

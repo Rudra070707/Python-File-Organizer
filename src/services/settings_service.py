@@ -53,6 +53,23 @@ def _validate_last_folder(value: object) -> str | None:
     return value
 
 
+def _validate_onboarding_steps(value: object) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("onboarding_steps must be a list of strings.")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str) or not item.strip() or "\x00" in item:
+            raise ValueError("onboarding_steps entries must be non-empty strings.")
+        key = item.strip()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(key)
+    return tuple(cleaned)
+
+
 @dataclass(frozen=True)
 class AppSettings:
     """Immutable validated application settings."""
@@ -61,6 +78,9 @@ class AppSettings:
     last_folder: str | None = None
     duplicate_strategy: DuplicateStrategy = DuplicateStrategy.RENAME
     theme: ThemePreference = ThemePreference.SYSTEM
+    reduced_motion: bool = False
+    onboarding_completed: bool = False
+    onboarding_steps: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -74,6 +94,13 @@ class AppSettings:
             raise ValueError("duplicate_strategy must be a DuplicateStrategy value.")
         if not isinstance(self.theme, ThemePreference):
             raise ValueError("theme must be a ThemePreference value.")
+        if not isinstance(self.reduced_motion, bool):
+            raise ValueError("reduced_motion must be a boolean.")
+        if not isinstance(self.onboarding_completed, bool):
+            raise ValueError("onboarding_completed must be a boolean.")
+        object.__setattr__(
+            self, "onboarding_steps", _validate_onboarding_steps(self.onboarding_steps)
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Serialize settings into a JSON-compatible dictionary."""
@@ -81,6 +108,9 @@ class AppSettings:
             "last_folder": self.last_folder,
             "duplicate_strategy": self.duplicate_strategy.value,
             "theme": self.theme.value,
+            "reduced_motion": self.reduced_motion,
+            "onboarding_completed": self.onboarding_completed,
+            "onboarding_steps": list(self.onboarding_steps),
         }
 
     @classmethod
@@ -107,11 +137,24 @@ class AppSettings:
         except ValueError as error:
             raise ValueError(f"Invalid theme preference: {raw_theme!r}.") from error
 
+        raw_reduced = raw.get("reduced_motion", False)
+        if not isinstance(raw_reduced, bool):
+            raise ValueError("reduced_motion must be a boolean.")
+
+        raw_onboarded = raw.get("onboarding_completed", False)
+        if not isinstance(raw_onboarded, bool):
+            raise ValueError("onboarding_completed must be a boolean.")
+
+        onboarding_steps = _validate_onboarding_steps(raw.get("onboarding_steps"))
+
         return cls(
             schema_version=SETTINGS_SCHEMA_VERSION,
             last_folder=last_folder,
             duplicate_strategy=duplicate_strategy,
             theme=theme,
+            reduced_motion=raw_reduced,
+            onboarding_completed=raw_onboarded,
+            onboarding_steps=onboarding_steps,
         )
 
 
@@ -260,6 +303,9 @@ class SettingsService:
         last_folder: str | None | object = _UNSET,
         duplicate_strategy: DuplicateStrategy | object = _UNSET,
         theme: ThemePreference | object = _UNSET,
+        reduced_motion: bool | object = _UNSET,
+        onboarding_completed: bool | object = _UNSET,
+        onboarding_steps: tuple[str, ...] | list[str] | object = _UNSET,
     ) -> AppSettings:
         """Create, validate, and atomically save an updated ``AppSettings``."""
         updated = AppSettings(
@@ -271,6 +317,17 @@ class SettingsService:
                 else duplicate_strategy  # type: ignore[arg-type]
             ),
             theme=self._current.theme if theme is _UNSET else theme,  # type: ignore[arg-type]
+            reduced_motion=(
+                self._current.reduced_motion if reduced_motion is _UNSET else reduced_motion  # type: ignore[arg-type]
+            ),
+            onboarding_completed=(
+                self._current.onboarding_completed
+                if onboarding_completed is _UNSET
+                else onboarding_completed  # type: ignore[arg-type]
+            ),
+            onboarding_steps=(
+                self._current.onboarding_steps if onboarding_steps is _UNSET else onboarding_steps  # type: ignore[arg-type]
+            ),
         )
         return self.save(updated)
 

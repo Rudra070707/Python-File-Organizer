@@ -8,6 +8,7 @@ from tkinter import ttk
 
 if __package__ and __package__.count(".") >= 2:
     from ...core.analytics import AnalyticsResult, AnalyticsStatus
+    from ..motion import AnimationManager
     from ..theme import ThemePalette, get_ui_font
     from ..viewmodels import (
         filter_and_sort_analytics_categories,
@@ -18,9 +19,10 @@ if __package__ and __package__.count(".") >= 2:
         format_percentage,
         format_timestamp,
     )
-    from ..widgets import CardFrame, StatCard, StatusBanner
+    from ..widgets import CardFrame, StatCard, StatusBanner, ViewHeader
 else:
     from core.analytics import AnalyticsResult, AnalyticsStatus
+    from presentation.motion import AnimationManager
     from presentation.theme import ThemePalette, get_ui_font
     from presentation.viewmodels import (
         filter_and_sort_analytics_categories,
@@ -31,7 +33,7 @@ else:
         format_percentage,
         format_timestamp,
     )
-    from presentation.widgets import CardFrame, StatCard, StatusBanner
+    from presentation.widgets import CardFrame, StatCard, StatusBanner, ViewHeader
 
 _CHART_COLORS_LIGHT: tuple[str, ...] = (
     "#2563EB",
@@ -85,7 +87,12 @@ class HorizontalBarChart(tk.Canvas):
         self._max_bars = max_bars
         self._items: tuple[tuple[str, int, str], ...] = ()
         self._empty_message = "No data to display."
+        self._anim_progress: float = 1.0
+        self._animation: AnimationManager | None = None
         self.bind("<Configure>", lambda _e: self._redraw())
+
+    def set_animation_manager(self, animation: AnimationManager | None) -> None:
+        self._animation = animation
 
     def set_data(
         self,
@@ -93,10 +100,21 @@ class HorizontalBarChart(tk.Canvas):
         *,
         empty_message: str = "No data to display.",
     ) -> None:
-        """Update chart bars as ``(label, value, right_text)`` tuples."""
+        """Update chart bars as ``(label, value, right_text)`` tuples with smooth animation."""
         self._items = tuple(items)
         self._empty_message = empty_message
-        self._redraw()
+        if self._animation is not None and not self._animation.reduced_motion and self._items:
+
+            def _frame(val: float) -> None:
+                self._anim_progress = val
+                self._redraw()
+
+            self._animation.animate_value(
+                f"chart-{id(self)}", 0.15, 1.0, duration_ms=220, on_frame=_frame
+            )
+        else:
+            self._anim_progress = 1.0
+            self._redraw()
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
@@ -194,7 +212,8 @@ class HorizontalBarChart(tk.Canvas):
             )
 
             if val > 0:
-                fill_w = max(3, int((val / max_val) * bar_max_w))
+                full_w = max(3, int((val / max_val) * bar_max_w))
+                fill_w = max(2, int(full_w * max(0.05, min(1.0, self._anim_progress))))
                 self.create_rectangle(
                     bar_x0,
                     bar_y0,
@@ -228,9 +247,11 @@ class AnalyticsView(ttk.Frame):
         on_cancel: Callable[[], None],
         on_export_csv: Callable[[], None] | None = None,
         on_export_json: Callable[[], None] | None = None,
+        on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
+        self._on_context_help = on_context_help
         self._result: AnalyticsResult | None = None
         self._busy = False
         self._cancellable = False
@@ -264,14 +285,14 @@ class AnalyticsView(ttk.Frame):
         on_export_csv: Callable[[], None] | None,
         on_export_json: Callable[[], None] | None,
     ) -> None:
-        header = ttk.Frame(self, style="TFrame")
-        header.pack(fill="x", pady=(0, 6))
-        ttk.Label(header, text="Storage Analytics", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            header,
-            text="Read-only top-level analysis of logical file sizes (never moves or modifies files).",
-            style="Subtitle.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
+        self.header = ViewHeader(
+            self,
+            self._palette,
+            title="Storage Analytics",
+            subtitle="Read-only top-level analysis of logical file sizes (never moves or modifies files).",
+            on_context_help=self._on_context_help,
+        )
+        self.header.pack(fill="x", pady=(0, 6))
 
         self._folder_card = CardFrame(self, self._palette, padding=8)
         self._folder_card.pack(fill="x", pady=(0, 6))
@@ -870,8 +891,13 @@ class AnalyticsView(ttk.Frame):
                 ),
             )
 
+    def set_animation_manager(self, animation: AnimationManager | None) -> None:
+        for chart in self._charts:
+            chart.set_animation_manager(animation)
+
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
+        self.header.apply_palette(palette)
         self._secondary_meta_label.configure(background=palette.bg)
         for card in self._cards:
             card.apply_palette(palette)

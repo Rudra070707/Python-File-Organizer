@@ -1,4 +1,4 @@
-"""Centralized Light, Dark, and System theme palettes and ttk styling."""
+"""Centralized v3.0 Fluent-inspired Light, Dark, and System design tokens & ttk theme."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ else:
 
 @dataclass(frozen=True)
 class ThemePalette:
-    """Color tokens for a coherent, high-contrast desktop theme."""
+    """Color tokens for a coherent, high-contrast modern desktop theme."""
 
     name: str
     bg: str
@@ -44,17 +44,25 @@ class ThemePalette:
     tree_select_bg: str
     tree_select_fg: str
     tree_stripe_bg: str
+    # v3.0 elevation, secondary accent, and semantic pill tokens
+    shadow: str = "#DCE3EE"
+    accent_soft: str = "#EFF6FF"
+    indigo: str = "#4F46E5"
+    indigo_soft: str = "#EEF2FF"
+    border_strong: str = "#CBD5E1"
+    tooltip_bg: str = "#0F172A"
+    tooltip_fg: str = "#F8FAFC"
 
 
 LIGHT_PALETTE = ThemePalette(
     name="light",
-    bg="#F4F6F9",
+    bg="#F4F6FB",
     surface="#FFFFFF",
-    surface_alt="#EEF2F6",
-    sidebar_bg="#EAEFF5",
+    surface_alt="#EEF2F7",
+    sidebar_bg="#EBF0F7",
     sidebar_active="#DBEAFE",
-    sidebar_hover="#E2E8F0",
-    border="#CBD5E1",
+    sidebar_hover="#E1E8F2",
+    border="#E2E8F0",
     text="#0F172A",
     text_secondary="#334155",
     text_muted="#64748B",
@@ -65,45 +73,59 @@ LIGHT_PALETTE = ThemePalette(
     success_bg="#DCFCE7",
     warning="#B45309",
     warning_bg="#FEF3C7",
-    error="#B91C1C",
+    error="#DC2626",
     error_bg="#FEE2E2",
-    info_bg="#DBEAFE",
+    info_bg="#EFF6FF",
     input_bg="#FFFFFF",
-    disabled_bg="#E2E8F0",
+    disabled_bg="#E8EDF4",
     disabled_fg="#94A3B8",
     tree_select_bg="#2563EB",
     tree_select_fg="#FFFFFF",
     tree_stripe_bg="#F8FAFC",
+    shadow="#DCE4F0",
+    accent_soft="#EFF6FF",
+    indigo="#4F46E5",
+    indigo_soft="#EEF2FF",
+    border_strong="#CBD5E1",
+    tooltip_bg="#0F172A",
+    tooltip_fg="#F8FAFC",
 )
 
 DARK_PALETTE = ThemePalette(
     name="dark",
-    bg="#0F172A",
-    surface="#1E293B",
-    surface_alt="#273449",
-    sidebar_bg="#111C31",
-    sidebar_active="#1E3A5F",
-    sidebar_hover="#1A2942",
-    border="#334155",
-    text="#F8FAFC",
+    bg="#0B1120",
+    surface="#131C31",
+    surface_alt="#1B2740",
+    sidebar_bg="#0F172A",
+    sidebar_active="#1A3256",
+    sidebar_hover="#17233A",
+    border="#24324D",
+    text="#F1F5F9",
     text_secondary="#CBD5E1",
     text_muted="#94A3B8",
     accent="#3B82F6",
     accent_hover="#60A5FA",
     accent_text="#FFFFFF",
     success="#22C55E",
-    success_bg="#0D2B1C",
+    success_bg="#0B2C1B",
     warning="#F59E0B",
-    warning_bg="#33260C",
+    warning_bg="#2E2209",
     error="#EF4444",
-    error_bg="#34141A",
-    info_bg="#152B4A",
-    input_bg="#0F172A",
-    disabled_bg="#1F2B3F",
+    error_bg="#321319",
+    info_bg="#142642",
+    input_bg="#0E1729",
+    disabled_bg="#1D2940",
     disabled_fg="#64748B",
     tree_select_bg="#2563EB",
     tree_select_fg="#FFFFFF",
-    tree_stripe_bg="#182334",
+    tree_stripe_bg="#172238",
+    shadow="#070B14",
+    accent_soft="#16294A",
+    indigo="#818CF8",
+    indigo_soft="#1E2146",
+    border_strong="#334569",
+    tooltip_bg="#E2E8F0",
+    tooltip_fg="#0F172A",
 )
 
 
@@ -164,7 +186,7 @@ def enable_windows_dpi_awareness() -> None:
 
 
 def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
-    """Configure coherent ttk widget styles using the ``clam`` theme engine."""
+    """Configure coherent v3.0 ttk widget styles using the ``clam`` theme engine."""
     style = ttk.Style(root)
     if "clam" in style.theme_names():
         style.theme_use("clam")
@@ -175,14 +197,21 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
     style.configure(".", background=palette.bg, foreground=palette.text, font=(ui_font, 10))
     style.configure("TFrame", background=palette.bg)
     style.configure("Surface.TFrame", background=palette.surface)
+    style.configure("SurfaceAlt.TFrame", background=palette.surface_alt)
     style.configure("Sidebar.TFrame", background=palette.sidebar_bg)
 
     style.configure("TLabel", background=palette.bg, foreground=palette.text, font=(ui_font, 10))
     style.configure(
+        "Display.TLabel",
+        background=palette.surface,
+        foreground=palette.text,
+        font=(ui_font, 20, "bold"),
+    )
+    style.configure(
         "Title.TLabel",
         background=palette.bg,
         foreground=palette.text,
-        font=(ui_font, 17, "bold"),
+        font=(ui_font, 18, "bold"),
     )
     style.configure(
         "Subtitle.TLabel",
@@ -212,13 +241,14 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         "StatValue.TLabel",
         background=palette.surface,
         foreground=palette.text,
-        font=(ui_font, 16, "bold"),
+        font=(ui_font, 18, "bold"),
     )
     style.configure(
         "StatLabel.TLabel",
         background=palette.surface,
         foreground=palette.text_muted,
         font=(ui_font, 9),
+        padding=(0, 1, 0, 2),
     )
     style.configure(
         "SidebarBrand.TLabel",
@@ -230,26 +260,46 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         "SidebarVersion.TLabel",
         background=palette.sidebar_bg,
         foreground=palette.text_muted,
-        font=(ui_font, 9),
+        font=(ui_font, 8),
+    )
+    style.configure(
+        "SidebarSection.TLabel",
+        background=palette.sidebar_bg,
+        foreground=palette.text_muted,
+        font=(ui_font, 8, "bold"),
+    )
+    style.configure(
+        "Pill.TLabel",
+        background=palette.accent_soft,
+        foreground=palette.accent,
+        font=(ui_font, 8, "bold"),
+        padding=(7, 2),
     )
 
     style.configure(
         "TButton",
         background=palette.surface_alt,
         foreground=palette.text,
-        bordercolor=palette.border,
+        bordercolor=palette.border_strong,
         lightcolor=palette.surface_alt,
         darkcolor=palette.surface_alt,
-        padding=(12, 6),
-        font=(ui_font, 10),
+        padding=(13, 6),
+        font=(ui_font, 9),
+        relief="flat",
     )
     style.map(
         "TButton",
         background=[
             ("disabled", palette.disabled_bg),
+            ("pressed", palette.sidebar_active),
             ("active", palette.sidebar_hover),
         ],
         foreground=[("disabled", palette.disabled_fg)],
+        bordercolor=[
+            ("disabled", palette.border),
+            ("focus", palette.accent),
+            ("active", palette.border_strong),
+        ],
     )
 
     style.configure(
@@ -259,17 +309,22 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         bordercolor=palette.accent,
         lightcolor=palette.accent,
         darkcolor=palette.accent,
-        padding=(14, 6),
-        font=(ui_font, 10, "bold"),
+        padding=(15, 7),
+        font=(ui_font, 9, "bold"),
+        relief="flat",
     )
     style.map(
         "Accent.TButton",
         background=[
             ("disabled", palette.disabled_bg),
+            ("pressed", palette.accent_hover),
             ("active", palette.accent_hover),
         ],
         foreground=[("disabled", palette.disabled_fg)],
-        bordercolor=[("disabled", palette.border)],
+        bordercolor=[
+            ("disabled", palette.border),
+            ("focus", palette.indigo),
+        ],
         lightcolor=[("disabled", palette.disabled_bg)],
         darkcolor=[("disabled", palette.disabled_bg)],
     )
@@ -281,8 +336,9 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         bordercolor=palette.error,
         lightcolor=palette.error,
         darkcolor=palette.error,
-        padding=(12, 6),
-        font=(ui_font, 10, "bold"),
+        padding=(13, 6),
+        font=(ui_font, 9, "bold"),
+        relief="flat",
     )
     style.map(
         "Danger.TButton",
@@ -294,17 +350,41 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
     )
 
     style.configure(
+        "Ghost.TButton",
+        background=palette.surface,
+        foreground=palette.accent,
+        bordercolor=palette.surface,
+        lightcolor=palette.surface,
+        darkcolor=palette.surface,
+        padding=(10, 5),
+        font=(ui_font, 9, "bold"),
+        relief="flat",
+    )
+    style.map(
+        "Ghost.TButton",
+        background=[
+            ("disabled", palette.surface),
+            ("active", palette.accent_soft),
+        ],
+        foreground=[("disabled", palette.disabled_fg)],
+        bordercolor=[("focus", palette.accent)],
+    )
+
+    style.configure(
         "TEntry",
         fieldbackground=palette.input_bg,
         foreground=palette.text,
-        bordercolor=palette.border,
+        bordercolor=palette.border_strong,
+        lightcolor=palette.border_strong,
+        darkcolor=palette.border_strong,
         insertcolor=palette.text,
-        padding=6,
+        padding=(8, 6),
     )
     style.map(
         "TEntry",
         fieldbackground=[("disabled", palette.disabled_bg)],
         foreground=[("disabled", palette.disabled_fg)],
+        bordercolor=[("focus", palette.accent)],
     )
 
     style.configure(
@@ -312,9 +392,9 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         fieldbackground=palette.input_bg,
         background=palette.surface_alt,
         foreground=palette.text,
-        arrowcolor=palette.text,
-        bordercolor=palette.border,
-        padding=5,
+        arrowcolor=palette.text_secondary,
+        bordercolor=palette.border_strong,
+        padding=(6, 5),
     )
     style.map(
         "TCombobox",
@@ -326,6 +406,7 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
             ("readonly", palette.text),
             ("disabled", palette.disabled_fg),
         ],
+        bordercolor=[("focus", palette.accent)],
     )
 
     style.configure(
@@ -375,7 +456,7 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         foreground=palette.text,
         fieldbackground=palette.surface,
         bordercolor=palette.border,
-        rowheight=26,
+        rowheight=30,
         font=(ui_font, 9),
     )
     style.configure(
@@ -384,7 +465,12 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         foreground=palette.text_secondary,
         bordercolor=palette.border,
         font=(ui_font, 9, "bold"),
-        padding=(8, 5),
+        padding=(10, 7),
+        relief="flat",
+    )
+    style.map(
+        "Treeview.Heading",
+        background=[("active", palette.sidebar_hover)],
     )
     style.map(
         "Treeview",
@@ -396,18 +482,23 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         "TProgressbar",
         background=palette.accent,
         troughcolor=palette.surface_alt,
-        bordercolor=palette.border,
+        bordercolor=palette.surface_alt,
         lightcolor=palette.accent,
         darkcolor=palette.accent,
-        thickness=10,
+        thickness=8,
     )
 
     style.configure(
         "TScrollbar",
-        background=palette.surface_alt,
-        troughcolor=palette.bg,
-        bordercolor=palette.border,
+        background=palette.border_strong,
+        troughcolor=palette.surface,
+        bordercolor=palette.surface,
         arrowcolor=palette.text_muted,
+        width=10,
+    )
+    style.map(
+        "TScrollbar",
+        background=[("active", palette.text_muted)],
     )
     style.configure("TSeparator", background=palette.border)
 
@@ -415,11 +506,12 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         "Compact.TButton",
         background=palette.surface_alt,
         foreground=palette.text,
-        bordercolor=palette.border,
+        bordercolor=palette.border_strong,
         lightcolor=palette.surface_alt,
         darkcolor=palette.surface_alt,
-        padding=(8, 4),
+        padding=(10, 6),
         font=(ui_font, 9),
+        relief="flat",
     )
     style.map(
         "Compact.TButton",
@@ -437,8 +529,9 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         bordercolor=palette.accent,
         lightcolor=palette.accent,
         darkcolor=palette.accent,
-        padding=(10, 4),
+        padding=(12, 6),
         font=(ui_font, 9, "bold"),
+        relief="flat",
     )
     style.map(
         "CompactAccent.TButton",
@@ -459,8 +552,9 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         bordercolor=palette.error,
         lightcolor=palette.error,
         darkcolor=palette.error,
-        padding=(8, 4),
+        padding=(10, 5),
         font=(ui_font, 9, "bold"),
+        relief="flat",
     )
     style.map(
         "CompactDanger.TButton",
@@ -482,7 +576,7 @@ def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
         background=palette.surface_alt,
         foreground=palette.text_secondary,
         bordercolor=palette.border,
-        padding=(12, 5),
+        padding=(14, 6),
         font=(ui_font, 9, "bold"),
     )
     style.map(

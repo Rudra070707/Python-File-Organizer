@@ -9,6 +9,7 @@ from tkinter import ttk
 if __package__ and __package__.count(".") >= 2:
     from ...core.models import DuplicateStrategy, OrganizationPlan, PlanEntry
     from ..dialogs import DetailDialog
+    from ..motion import Tooltip
     from ..theme import ThemePalette
     from ..viewmodels import (
         PlanRowView,
@@ -17,10 +18,11 @@ if __package__ and __package__.count(".") >= 2:
         format_plan_rows,
         format_plan_summary,
     )
-    from ..widgets import CardFrame, StatCard, StatusBanner
+    from ..widgets import CardFrame, CollapsibleSection, StatCard, StatusBanner, StepBar, ViewHeader
 else:
     from core.models import DuplicateStrategy, OrganizationPlan, PlanEntry
     from presentation.dialogs import DetailDialog
+    from presentation.motion import Tooltip
     from presentation.theme import ThemePalette
     from presentation.viewmodels import (
         PlanRowView,
@@ -29,7 +31,14 @@ else:
         format_plan_rows,
         format_plan_summary,
     )
-    from presentation.widgets import CardFrame, StatCard, StatusBanner
+    from presentation.widgets import (
+        CardFrame,
+        CollapsibleSection,
+        StatCard,
+        StatusBanner,
+        StepBar,
+        ViewHeader,
+    )
 
 _PREVIEW_FILTERS: tuple[tuple[str, str], ...] = (
     ("all", "All"),
@@ -75,6 +84,7 @@ class OrganizeView(ttk.Frame):
         on_strategy_change: Callable[[DuplicateStrategy], None],
         on_export_csv: Callable[[], None] | None = None,
         on_export_json: Callable[[], None] | None = None,
+        on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
@@ -89,15 +99,24 @@ class OrganizeView(ttk.Frame):
         self._busy = False
         self._suspend_query = False
 
-        # Header
-        header = ttk.Frame(self, style="TFrame")
-        header.pack(fill="x", pady=(0, 8))
-        ttk.Label(header, text="Organize", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            header,
-            text="Select a folder, preview planned category moves, simulate with Dry Run, or organize safely.",
-            style="Subtitle.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
+        # Header with contextual help (?) button
+        self.header = ViewHeader(
+            self,
+            palette,
+            title="Organize Files",
+            subtitle="Pick a folder, review the preview, optionally test with Dry Run, then organize safely.",
+            on_context_help=on_context_help,
+        )
+        self.header.pack(fill="x", pady=(0, 6))
+
+        # 5-step guided visual stepper
+        self.step_bar = StepBar(
+            self,
+            palette,
+            ("Select Folder", "Configure", "Preview", "Organize", "Results"),
+            active_index=1 if initial_folder else 0,
+        )
+        self.step_bar.pack(fill="x", pady=(0, 6))
 
         # Folder & policy card
         self._folder_card = CardFrame(self, palette, padding=8)
@@ -158,14 +177,38 @@ class OrganizeView(ttk.Frame):
         for col in range(4):
             stats_frame.columnconfigure(col, weight=1, uniform="stats")
 
-        self.stat_total = StatCard(stats_frame, palette, "Files scanned", "0")
-        self.stat_ready = StatCard(stats_frame, palette, "Ready to move", "0")
-        self.stat_renamed = StatCard(stats_frame, palette, "Renamed", "0")
-        self.stat_skipped = StatCard(stats_frame, palette, "Skipped / Invalid", "0")
-        self.stat_total.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.stat_ready.grid(row=0, column=1, sticky="ew", padx=2)
-        self.stat_renamed.grid(row=0, column=2, sticky="ew", padx=2)
-        self.stat_skipped.grid(row=0, column=3, sticky="ew", padx=(4, 0))
+        self.stat_total = StatCard(
+            stats_frame, palette, "Files scanned", "0", icon_name="folder", icon_tone="accent"
+        )
+        self.stat_ready = StatCard(
+            stats_frame, palette, "Ready to move", "0", icon_name="check", icon_tone="success"
+        )
+        self.stat_renamed = StatCard(
+            stats_frame, palette, "Renamed", "0", icon_name="duplicates", icon_tone="indigo"
+        )
+        self.stat_skipped = StatCard(
+            stats_frame, palette, "Skipped / Invalid", "0", icon_name="warning", icon_tone="warning"
+        )
+        self.stat_total.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.stat_ready.grid(row=0, column=1, sticky="ew", padx=3)
+        self.stat_renamed.grid(row=0, column=2, sticky="ew", padx=3)
+        self.stat_skipped.grid(row=0, column=3, sticky="ew", padx=(6, 0))
+
+        Tooltip(
+            self.strategy_combo,
+            "Rename appends _1, _2 on collisions. Skip leaves colliding files untouched.",
+            palette_provider=lambda: self._palette,
+        )
+        Tooltip(
+            self.dry_run_button,
+            "Simulate the full plan with zero changes on disk (Ctrl+D).",
+            palette_provider=lambda: self._palette,
+        )
+        Tooltip(
+            self.organize_button,
+            "Move ready files safely using no-clobber atomic operations.",
+            palette_provider=lambda: self._palette,
+        )
 
         # Feedback banner
         self.banner = StatusBanner(
@@ -176,9 +219,17 @@ class OrganizeView(ttk.Frame):
         )
         self.banner.pack(fill="x", pady=(0, 6))
 
-        # Compact search / filter / export bar (fits cleanly at 900x620)
-        query_bar = ttk.Frame(self, style="TFrame")
-        query_bar.pack(fill="x", pady=(0, 5))
+        # Progressive disclosure: Search, Filter & Export tucked cleanly behind toggle
+        self._filter_section = CollapsibleSection(
+            self,
+            palette,
+            "Search, Filter & Export Preview",
+            expanded=False,
+            surface_bg=False,
+        )
+        self._filter_section.pack(fill="x", pady=(0, 4))
+        query_bar = ttk.Frame(self._filter_section.content, style="TFrame")
+        query_bar.pack(fill="x", pady=(0, 2))
 
         q_row1 = ttk.Frame(query_bar, style="TFrame")
         q_row1.pack(fill="x")
@@ -298,11 +349,11 @@ class OrganizeView(ttk.Frame):
 
         self.tree.column("file", width=118, minwidth=82, anchor="w", stretch=True)
         self.tree.column("ext", width=56, minwidth=46, anchor="w", stretch=False)
-        self.tree.column("category", width=68, minwidth=54, anchor="w", stretch=False)
+        self.tree.column("category", width=84, minwidth=68, anchor="w", stretch=False)
         self.tree.column("destination", width=118, minwidth=82, anchor="w", stretch=True)
-        self.tree.column("rule", width=108, minwidth=76, anchor="w", stretch=False)
-        self.tree.column("status", width=60, minwidth=50, anchor="w", stretch=False)
-        self.tree.column("size", width=54, minwidth=46, anchor="e", stretch=False)
+        self.tree.column("rule", width=112, minwidth=76, anchor="w", stretch=False)
+        self.tree.column("status", width=68, minwidth=54, anchor="w", stretch=False)
+        self.tree.column("size", width=60, minwidth=48, anchor="e", stretch=False)
         self.tree.column("note", width=130, minwidth=88, anchor="w", stretch=True)
 
         v_scroll = ttk.Scrollbar(self._table_card.body, orient="vertical", command=self.tree.yview)
@@ -559,11 +610,13 @@ class OrganizeView(ttk.Frame):
         self.stat_skipped.set_value(str(plan.skipped_count + plan.invalid_count))
 
         if plan.total_scanned == 0:
+            self.step_bar.set_step(1)
             self.banner.set_message(
                 "No top-level regular files were found in this folder.",
                 kind="info",
             )
         else:
+            self.step_bar.set_step(2 if not dry_run else 3)
             kind = "warning" if plan.has_errors else ("success" if dry_run else "info")
             self.banner.set_message(format_plan_summary(plan, dry_run=dry_run), kind=kind)
 
@@ -583,6 +636,7 @@ class OrganizeView(ttk.Frame):
         self.stat_renamed.set_value("0")
         self.stat_skipped.set_value("0")
         self.count_var.set("Showing 0 of 0 files")
+        self.step_bar.set_step(0 if not self.folder_var.get() else 1)
         self.banner.set_message(message, kind=kind)
         self._sync_export_buttons()
         self._on_selection_changed()
@@ -611,8 +665,15 @@ class OrganizeView(ttk.Frame):
         self.cancel_button.configure(state="normal" if (busy and cancellable) else "disabled")
         self._sync_export_buttons()
 
+    def set_workflow_step(self, index: int) -> None:
+        """Advance the 5-step visual workflow indicator (0..4)."""
+        self.step_bar.set_step(index)
+
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
+        self.header.apply_palette(palette)
+        self.step_bar.apply_palette(palette)
+        self._filter_section.apply_palette(palette)
         self._folder_card.apply_palette(palette)
         self._table_card.apply_palette(palette)
         self._detail_card.apply_palette(palette)

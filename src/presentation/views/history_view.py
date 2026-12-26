@@ -10,11 +10,11 @@ if __package__ and __package__.count(".") >= 2:
     from ...services.history_service import OperationRecord
     from ..theme import ThemePalette
     from ..viewmodels import filter_and_sort_history_items
-    from ..widgets import CardFrame, StatusBanner
+    from ..widgets import CardFrame, StatusBanner, ViewHeader
 else:
     from presentation.theme import ThemePalette
     from presentation.viewmodels import filter_and_sort_history_items
-    from presentation.widgets import CardFrame, StatusBanner
+    from presentation.widgets import CardFrame, StatusBanner, ViewHeader
     from services.history_service import OperationRecord
 
 _HISTORY_FILTERS: tuple[tuple[str, str], ...] = (
@@ -54,6 +54,7 @@ class HistoryView(ttk.Frame):
         on_undo: Callable[[str], None],
         on_export_csv: Callable[[], None] | None = None,
         on_export_json: Callable[[], None] | None = None,
+        on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
@@ -69,15 +70,19 @@ class HistoryView(ttk.Frame):
         self._blocked = False
         self._suspend_query = False
 
-        header = ttk.Frame(self, style="TFrame")
-        header.pack(fill="x", pady=(0, 8))
-        ttk.Label(header, text="History", style="Title.TLabel").pack(anchor="w")
         subtitle = (
             "Review completed organization operations and safely restore eligible files."
             if platform_undo_supported
             else "Review completed operations. Persistent Undo is disabled on this platform for safety."
         )
-        ttk.Label(header, text=subtitle, style="Subtitle.TLabel").pack(anchor="w", pady=(2, 0))
+        self.header = ViewHeader(
+            self,
+            palette,
+            title="History & Undo",
+            subtitle=subtitle,
+            on_context_help=on_context_help,
+        )
+        self.header.pack(fill="x", pady=(0, 8))
 
         toolbar = ttk.Frame(self, style="TFrame")
         toolbar.pack(fill="x", pady=(0, 6))
@@ -420,6 +425,7 @@ class HistoryView(ttk.Frame):
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
+        self.header.apply_palette(palette)
         self._table_card.apply_palette(palette)
         self.banner.apply_palette(palette)
         self._configure_tree_tags(palette)

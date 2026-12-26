@@ -15,7 +15,7 @@ if __package__ and __package__.count(".") >= 2:
         format_rule_details,
         format_rules_rows,
     )
-    from ..widgets import CardFrame, StatusBanner
+    from ..widgets import CardFrame, StatusBanner, ViewHeader
 else:
     from core.rules import RuleConfig
     from presentation.theme import ThemePalette, get_mono_font, get_ui_font
@@ -25,7 +25,7 @@ else:
         format_rule_details,
         format_rules_rows,
     )
-    from presentation.widgets import CardFrame, StatusBanner
+    from presentation.widgets import CardFrame, StatusBanner, ViewHeader
 
 _SIZE_UNITS: dict[str, int] = {
     "B": 1,
@@ -52,6 +52,7 @@ class RulesView(ttk.Frame):
         on_test_rule: Callable[[str, int | None, bool, str | None], str] | None = None,
         on_add_temp_exclusions: Callable[[], None] | None = None,
         on_manage_categories: Callable[[], None] | None = None,
+        on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
@@ -68,21 +69,19 @@ class RulesView(ttk.Frame):
         self._rows_by_id: dict[str, CustomRuleRowView] = {}
         self._has_tested = False
 
-        header = ttk.Frame(self, style="TFrame")
-        header.pack(fill="x", pady=(0, 6))
-        ttk.Label(header, text="Categorization Rules", style="Title.TLabel").pack(anchor="w")
-        self._subtitle_label = ttk.Label(
-            header,
-            text=(
+        self.header = ViewHeader(
+            self,
+            palette,
+            title="Categorization Rules",
+            subtitle=(
                 "Exclusions run first, then custom include rules by priority (lower first), "
                 "then built-in defaults."
             ),
-            style="Subtitle.TLabel",
-            wraplength=640,
-            justify="left",
+            on_context_help=on_context_help,
         )
-        self._subtitle_label.pack(anchor="w", pady=(2, 0))
-        header.bind("<Configure>", self._update_subtitle_wrap)
+        self.header.pack(fill="x", pady=(0, 6))
+        self._subtitle_label = self.header.subtitle_label
+        self.header.bind("<Configure>", self._update_subtitle_wrap)
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True)
@@ -664,6 +663,7 @@ class RulesView(ttk.Frame):
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
+        self.header.apply_palette(palette)
         self.banner.apply_palette(palette)
         self._custom_card.apply_palette(palette)
         self._inspector_card.apply_palette(palette)

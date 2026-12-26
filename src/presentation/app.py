@@ -163,15 +163,21 @@ from .dialogs import (
     confirm_quarantine_duplicates,
     confirm_undo,
     confirm_update_profile,
+    show_about,
+    show_context_help,
     show_error,
     show_info,
+    show_onboarding,
     show_warning,
 )
-from .icons import NAV_ICONS, create_app_icon
+from .help_content import CONTEXT_HELP
+from .icons import NAV_ICONS, create_app_icon, draw_vector_icon
+from .motion import AnimationManager, ToastManager, Tooltip
 from .theme import (
     ThemePalette,
     apply_ttk_theme,
     enable_windows_dpi_awareness,
+    get_ui_font,
     resolve_palette,
 )
 from .viewmodels import (
@@ -183,10 +189,14 @@ from .viewmodels import (
 )
 from .views import (
     AnalyticsView,
+    DashboardStats,
+    DashboardView,
     DuplicatesView,
+    HelpView,
     HistoryView,
     OrganizeView,
     ProfilesView,
+    RecentActivityItem,
     RulesView,
     SettingsView,
 )
@@ -374,10 +384,10 @@ def build_startup_context(*, base_dir: PathLike | None = None) -> StartupContext
 class FileOrganizerV2App:
     """Modular desktop GUI integrating core, infrastructure, and services."""
 
-    WINDOW_WIDTH = 1140
-    WINDOW_HEIGHT = 760
-    MIN_WIDTH = 900
-    MIN_HEIGHT = 620
+    WINDOW_WIDTH = 1200
+    WINDOW_HEIGHT = 790
+    MIN_WIDTH = 940
+    MIN_HEIGHT = 640
 
     def __init__(self, root: tk.Tk, context: StartupContext) -> None:
         self.root = root
@@ -418,7 +428,9 @@ class FileOrganizerV2App:
         self.duplicates_folders: list[str] = [self.selected_folder] if self.selected_folder else []
         self._duplicates_generation: int = 0
         self._active_duplicates_generation: int | None = None
-        self.current_view_name: str = "organize"
+        self._last_duplicate_scan: DuplicateScanResult | None = None
+        self.current_view_name: str = "dashboard"
+        self.animation = AnimationManager(self.root, reduced_motion=self.settings.reduced_motion)
 
         self._event_queue: queue.Queue[tuple[object, ...]] = queue.Queue()
         self._active_worker: threading.Thread | None = None
@@ -438,7 +450,7 @@ class FileOrganizerV2App:
 
         self._build_layout()
         self._bind_shortcuts()
-        self.show_view("organize")
+        self.show_view("dashboard")
         self._apply_startup_state()
 
         self.root.protocol("WM_DELETE_WINDOW", self.close_application)
@@ -467,42 +479,154 @@ class FileOrganizerV2App:
         self.shell.columnconfigure(1, weight=1)
         self.shell.rowconfigure(0, weight=1)
 
-        # Sidebar
-        self.sidebar = ttk.Frame(self.shell, style="Sidebar.TFrame", width=210)
+        # Sidebar (Fluent-inspired grouped navigation)
+        self.sidebar = ttk.Frame(self.shell, style="Sidebar.TFrame", width=232)
         self.sidebar.grid(row=0, column=0, rowspan=2, sticky="ns")
         self.sidebar.grid_propagate(False)
 
-        brand_frame = ttk.Frame(self.sidebar, style="Sidebar.TFrame", padding=(16, 18, 16, 14))
+        brand_frame = tk.Frame(self.sidebar, bg=self.palette.sidebar_bg, padx=16, pady=16)
         brand_frame.pack(fill="x")
-        ttk.Label(brand_frame, text="File Organizer", style="SidebarBrand.TLabel").pack(anchor="w")
-        ttk.Label(
-            brand_frame,
-            text=f"v{__version__}",
-            style="SidebarVersion.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
+        self._brand_frame = brand_frame
+
+        self._brand_logo = tk.Canvas(
+            brand_frame, width=32, height=32, bg=self.palette.sidebar_bg, bd=0, highlightthickness=0
+        )
+        self._brand_logo.pack(side="left", padx=(0, 10))
+        self._draw_brand_logo(self.palette)
+
+        brand_text = tk.Frame(brand_frame, bg=self.palette.sidebar_bg)
+        brand_text.pack(side="left", fill="x")
+        self._brand_text = brand_text
+        ttk.Label(brand_text, text="File Organizer", style="SidebarBrand.TLabel").pack(anchor="w")
+        ttk.Label(brand_text, text=f"v{__version__}", style="SidebarVersion.TLabel").pack(
+            anchor="w"
+        )
 
         self.nav_buttons: dict[str, NavButton] = {}
-        for key, label in (
-            ("organize", "Organize"),
-            ("analytics", "Analytics"),
-            ("duplicates", "Duplicates"),
-            ("history", "History"),
-            ("profiles", "Profiles"),
-            ("rules", "Rules"),
-            ("settings", "Settings"),
-        ):
-            btn = NavButton(
-                self.sidebar,
-                self.palette,
-                text=label,
-                icon=NAV_ICONS[key],
-                command=lambda k=key: self.show_view(k),
-            )
-            btn.pack(fill="x", padx=8, pady=2)
-            self.nav_buttons[key] = btn
+        self._sidebar_sections: list[ttk.Label] = []
+        nav_groups: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
+            (
+                "MAIN",
+                (
+                    ("dashboard", "Home", "Ctrl+1"),
+                    ("organize", "Organize", "Ctrl+2"),
+                    ("duplicates", "Duplicates", "Ctrl+3"),
+                    ("analytics", "Analytics", "Ctrl+4"),
+                ),
+            ),
+            (
+                "MANAGE",
+                (
+                    ("history", "History", "Ctrl+5"),
+                    ("profiles", "Profiles", "Ctrl+6"),
+                    ("rules", "Rules", "Ctrl+7"),
+                ),
+            ),
+            (
+                "SUPPORT",
+                (
+                    ("help", "Help & Learn", "Ctrl+8"),
+                    ("settings", "Settings", "Ctrl+9"),
+                ),
+            ),
+        )
+        for group_idx, (group_title, items) in enumerate(nav_groups):
+            sec_lbl = ttk.Label(self.sidebar, text=group_title, style="SidebarSection.TLabel")
+            sec_lbl.pack(anchor="w", padx=18, pady=(8 if group_idx == 0 else 14, 4))
+            self._sidebar_sections.append(sec_lbl)
+            for key, label, shortcut in items:
+                btn = NavButton(
+                    self.sidebar,
+                    self.palette,
+                    text=label,
+                    icon=NAV_ICONS[key],
+                    shortcut=shortcut,
+                    animation=self.animation,
+                    command=lambda k=key: self.show_view(k),
+                )
+                btn.pack(fill="x", padx=8, pady=1)
+                self.nav_buttons[key] = btn
 
-        # Right column: global warning banner + content views + status bar
-        self.right_pane = ttk.Frame(self.shell, style="TFrame", padding=(18, 16, 18, 10))
+        # Sidebar footer utility bar (Offline badge + Theme toggle + Tour + About)
+        footer = tk.Frame(self.sidebar, bg=self.palette.sidebar_bg, padx=12, pady=12)
+        footer.pack(side="bottom", fill="x")
+        self._sidebar_footer = footer
+
+        self._offline_pill = tk.Label(
+            footer,
+            text="\u25cf  100% Offline",
+            bg=self.palette.success_bg,
+            fg=self.palette.success,
+            font=(get_ui_font(), 8, "bold"),
+            padx=8,
+            pady=3,
+        )
+        self._offline_pill.pack(fill="x", pady=(0, 8))
+
+        util_row = tk.Frame(footer, bg=self.palette.sidebar_bg)
+        util_row.pack(fill="x")
+        self._sidebar_util_row = util_row
+
+        self.theme_toggle_btn = tk.Button(
+            util_row,
+            text="Dark" if self.palette.name == "light" else "Light",
+            command=self.toggle_theme_quick,
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=4,
+            cursor="hand2",
+            font=(get_ui_font(), 8, "bold"),
+            highlightthickness=1,
+        )
+        self.theme_toggle_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        Tooltip(
+            self.theme_toggle_btn,
+            "Toggle Light / Dark theme",
+            palette_provider=lambda: self.palette,
+        )
+
+        self.tour_footer_btn = tk.Button(
+            util_row,
+            text="Tour",
+            command=self.open_onboarding,
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=4,
+            cursor="hand2",
+            font=(get_ui_font(), 8, "bold"),
+            highlightthickness=1,
+        )
+        self.tour_footer_btn.pack(side="left", fill="x", expand=True, padx=2)
+        Tooltip(
+            self.tour_footer_btn,
+            "Open the 5-step welcome tour",
+            palette_provider=lambda: self.palette,
+        )
+
+        self.about_footer_btn = tk.Button(
+            util_row,
+            text="About",
+            command=self.open_about,
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=4,
+            cursor="hand2",
+            font=(get_ui_font(), 8, "bold"),
+            highlightthickness=1,
+        )
+        self.about_footer_btn.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        Tooltip(
+            self.about_footer_btn,
+            "App info, privacy, and logs",
+            palette_provider=lambda: self.palette,
+        )
+        self._style_sidebar_footer(self.palette)
+
+        # Right column: global warning banner + content views + floating toasts
+        self.right_pane = ttk.Frame(self.shell, style="TFrame", padding=(22, 18, 22, 12))
         self.right_pane.grid(row=0, column=1, sticky="nsew")
         self.right_pane.rowconfigure(1, weight=1)
         self.right_pane.columnconfigure(0, weight=1)
@@ -515,6 +639,16 @@ class FileOrganizerV2App:
         self.content_container.rowconfigure(0, weight=1)
         self.content_container.columnconfigure(0, weight=1)
 
+        self.toast = ToastManager(self.right_pane, self.palette, self.animation)
+
+        self.dashboard_view = DashboardView(
+            self.content_container,
+            self.palette,
+            on_navigate=self.show_view,
+            on_start_tour=self.open_onboarding,
+            on_context_help=lambda: self.open_context_help("dashboard"),
+            on_dismiss_onboarding=self.dismiss_onboarding_checklist,
+        )
         self.organize_view = OrganizeView(
             self.content_container,
             self.palette,
@@ -528,6 +662,7 @@ class FileOrganizerV2App:
             on_strategy_change=self.set_duplicate_strategy,
             on_export_csv=lambda: self.export_preview("csv"),
             on_export_json=lambda: self.export_preview("json"),
+            on_context_help=lambda: self.open_context_help("organize"),
         )
         self.analytics_view = AnalyticsView(
             self.content_container,
@@ -538,7 +673,9 @@ class FileOrganizerV2App:
             on_cancel=self.cancel_active_operation,
             on_export_csv=lambda: self.export_analytics("csv"),
             on_export_json=lambda: self.export_analytics("json"),
+            on_context_help=lambda: self.open_context_help("analytics"),
         )
+        self.analytics_view.set_animation_manager(self.animation)
         self.duplicates_view = DuplicatesView(
             self.content_container,
             self.palette,
@@ -556,6 +693,7 @@ class FileOrganizerV2App:
             on_export_json=lambda: self.export_duplicates("json"),
             on_quarantine=self.run_quarantine,
             on_open_quarantine=self.open_quarantine_folder,
+            on_context_help=lambda: self.open_context_help("duplicates"),
         )
         self.history_view = HistoryView(
             self.content_container,
@@ -566,6 +704,7 @@ class FileOrganizerV2App:
             on_undo=self.run_undo,
             on_export_csv=lambda: self.export_history("csv"),
             on_export_json=lambda: self.export_history("json"),
+            on_context_help=lambda: self.open_context_help("history"),
         )
         self.profiles_view = ProfilesView(
             self.content_container,
@@ -579,6 +718,7 @@ class FileOrganizerV2App:
             on_import=self.import_profile_dialog,
             on_export=self.export_profile_dialog,
             on_install_starters=self.install_starter_profiles,
+            on_context_help=lambda: self.open_context_help("profiles"),
         )
         self.rules_view = RulesView(
             self.content_container,
@@ -592,6 +732,13 @@ class FileOrganizerV2App:
             on_test_rule=self.test_rule_sample,
             on_add_temp_exclusions=self.add_temp_exclusions,
             on_manage_categories=self.open_categories_dialog,
+            on_context_help=lambda: self.open_context_help("rules"),
+        )
+        self.help_view = HelpView(
+            self.content_container,
+            self.palette,
+            on_navigate=self.show_view,
+            on_context_help=lambda: self.open_context_help("help"),
         )
         self.settings_view = SettingsView(
             self.content_container,
@@ -601,22 +748,30 @@ class FileOrganizerV2App:
             on_theme_change=self.set_theme_preference,
             on_strategy_change=self.set_duplicate_strategy,
             on_clear_last_folder=self.clear_last_folder,
+            on_reduced_motion_change=self.set_reduced_motion,
+            on_replay_tour=self.open_onboarding,
+            on_reset_onboarding=self.reset_onboarding_checklist,
+            on_open_about=self.open_about,
+            on_open_data_folder=self.open_data_folder,
+            on_context_help=lambda: self.open_context_help("settings"),
         )
 
         self.views: dict[str, ttk.Frame] = {
+            "dashboard": self.dashboard_view,
             "organize": self.organize_view,
             "analytics": self.analytics_view,
             "duplicates": self.duplicates_view,
             "history": self.history_view,
             "profiles": self.profiles_view,
             "rules": self.rules_view,
+            "help": self.help_view,
             "settings": self.settings_view,
         }
         for view in self.views.values():
             view.grid(row=0, column=0, sticky="nsew")
 
         # Bottom status bar
-        self.status_bar = ttk.Frame(self.shell, style="Surface.TFrame", padding=(18, 8))
+        self.status_bar = ttk.Frame(self.shell, style="Surface.TFrame", padding=(22, 8))
         self.status_bar.grid(row=1, column=1, sticky="ew")
         self.status_var = tk.StringVar(value="Ready")
         self.status_label = ttk.Label(
@@ -633,19 +788,46 @@ class FileOrganizerV2App:
         )
         self.progress_bar.pack(side="right", padx=(12, 0))
 
+    def _draw_brand_logo(self, palette: ThemePalette) -> None:
+        self._brand_logo.configure(bg=palette.sidebar_bg)
+        self._brand_logo.delete("all")
+        self._brand_logo.create_oval(1, 1, 31, 31, fill=palette.accent, outline="")
+        inner = tk.Canvas(
+            self._brand_logo, width=16, height=16, bg=palette.accent, bd=0, highlightthickness=0
+        )
+        draw_vector_icon(inner, "folder", "#FFFFFF", size=16, stroke=1.6, bg=palette.accent)
+        self._brand_logo.create_window(16, 16, window=inner, anchor="center")
+
+    def _style_sidebar_footer(self, palette: ThemePalette) -> None:
+        self._sidebar_footer.configure(bg=palette.sidebar_bg)
+        self._sidebar_util_row.configure(bg=palette.sidebar_bg)
+        self._offline_pill.configure(bg=palette.success_bg, fg=palette.success)
+        self.theme_toggle_btn.configure(text="Dark" if palette.name == "light" else "Light")
+        for btn in (self.theme_toggle_btn, self.tour_footer_btn, self.about_footer_btn):
+            btn.configure(
+                bg=palette.surface,
+                fg=palette.text_secondary,
+                activebackground=palette.sidebar_active,
+                activeforeground=palette.accent,
+                highlightbackground=palette.border,
+            )
+
     def _bind_shortcuts(self) -> None:
         self.root.bind("<Control-o>", self._shortcut_guard(self.browse_folder))
         self.root.bind("<Control-r>", self._shortcut_guard(self._refresh_current_view))
         self.root.bind("<Control-d>", self._shortcut_guard(self.run_dry_run))
-        self.root.bind("<Control-Key-1>", self._shortcut_guard(lambda: self.show_view("organize")))
-        self.root.bind("<Control-Key-2>", self._shortcut_guard(lambda: self.show_view("analytics")))
+        self.root.bind("<F1>", lambda _e: self.open_context_help(self.current_view_name))
+        self.root.bind("<Control-Key-1>", self._shortcut_guard(lambda: self.show_view("dashboard")))
+        self.root.bind("<Control-Key-2>", self._shortcut_guard(lambda: self.show_view("organize")))
         self.root.bind(
             "<Control-Key-3>", self._shortcut_guard(lambda: self.show_view("duplicates"))
         )
-        self.root.bind("<Control-Key-4>", self._shortcut_guard(lambda: self.show_view("history")))
-        self.root.bind("<Control-Key-5>", self._shortcut_guard(lambda: self.show_view("profiles")))
-        self.root.bind("<Control-Key-6>", self._shortcut_guard(lambda: self.show_view("rules")))
-        self.root.bind("<Control-Key-7>", self._shortcut_guard(lambda: self.show_view("settings")))
+        self.root.bind("<Control-Key-4>", self._shortcut_guard(lambda: self.show_view("analytics")))
+        self.root.bind("<Control-Key-5>", self._shortcut_guard(lambda: self.show_view("history")))
+        self.root.bind("<Control-Key-6>", self._shortcut_guard(lambda: self.show_view("profiles")))
+        self.root.bind("<Control-Key-7>", self._shortcut_guard(lambda: self.show_view("rules")))
+        self.root.bind("<Control-Key-8>", self._shortcut_guard(lambda: self.show_view("help")))
+        self.root.bind("<Control-Key-9>", self._shortcut_guard(lambda: self.show_view("settings")))
 
     def _shortcut_guard(self, callback):
         def handler(event: tk.Event) -> str | None:
@@ -694,10 +876,168 @@ class FileOrganizerV2App:
             self._show_global_banner(self.context.settings_warning, kind="warning")
 
         self.refresh_history()
+        self.refresh_dashboard()
 
     # ================================================================
-    # NAVIGATION & THEME
+    # NAVIGATION, DASHBOARD, HELP, ONBOARDING & THEME
     # ================================================================
+
+    def _compute_dashboard_stats(self) -> DashboardStats:
+        records = list(self._history_cache.values())
+        files_organized = 0
+        quarantined_bytes = 0
+        undo_ready = 0
+        activities: list[RecentActivityItem] = []
+
+        for rec in records:
+            is_quarantine = any(m.category == "Quarantine" for m in rec.moves)
+            if is_quarantine:
+                for m in rec.moves:
+                    if not m.undone and m.size_bytes is not None:
+                        quarantined_bytes += m.size_bytes
+            else:
+                files_organized += sum(1 for m in rec.moves if not m.undone)
+            if (
+                self.platform_undo_supported
+                and rec.undo_status in (UndoStatus.NOT_UNDONE, UndoStatus.PARTIALLY_UNDONE)
+                and rec.root_identity is not None
+            ):
+                undo_ready += 1
+
+        for rec in records[:6]:
+            is_quarantine = any(m.category == "Quarantine" for m in rec.moves)
+            activities.append(
+                RecentActivityItem(
+                    operation_id=rec.operation_id,
+                    kind_label="Quarantine" if is_quarantine else "Organized",
+                    folder_name=Path(rec.root_folder).name or rec.root_folder,
+                    timestamp=rec.timestamp,
+                    file_count=len(rec.moves),
+                    status_label=rec.undo_status.value.replace("_", " ").title(),
+                )
+            )
+
+        dup_count = (
+            self._last_duplicate_scan.duplicate_file_count
+            if self._last_duplicate_scan is not None
+            else None
+        )
+        reclaimable = (
+            self._last_duplicate_scan.potentially_reclaimable_bytes
+            if self._last_duplicate_scan is not None
+            else None
+        )
+        return DashboardStats(
+            files_organized=files_organized,
+            quarantined_bytes=quarantined_bytes,
+            operations_count=len(records),
+            undo_available_count=undo_ready,
+            duplicates_identified=dup_count,
+            reclaimable_bytes=reclaimable,
+            recent_activities=tuple(activities),
+            completed_steps=frozenset(self.settings.onboarding_steps),
+            onboarding_completed=self.settings.onboarding_completed,
+        )
+
+    def refresh_dashboard(self) -> None:
+        self.dashboard_view.update_stats(self._compute_dashboard_stats())
+
+    def _mark_onboarding_step(self, step_key: str) -> None:
+        if step_key in self.settings.onboarding_steps:
+            return
+        updated_steps = (*self.settings.onboarding_steps, step_key)
+        try:
+            self.settings = self.settings_service.update(onboarding_steps=updated_steps)
+        except StorageError:
+            safe_log(self.logger, logging.DEBUG, "settings_onboarding_step_save_failed")
+            return
+        self.refresh_dashboard()
+
+    def dismiss_onboarding_checklist(self) -> None:
+        try:
+            self.settings = self.settings_service.update(onboarding_completed=True)
+        except StorageError as error:
+            show_error(self.root, "Settings Error", f"Could not save preference:\n{error}")
+            return
+        self.refresh_dashboard()
+        self.toast.show("Checklist hidden — reset anytime in Settings.", kind="info")
+
+    def reset_onboarding_checklist(self) -> None:
+        try:
+            self.settings = self.settings_service.update(
+                onboarding_completed=False, onboarding_steps=()
+            )
+        except StorageError as error:
+            show_error(self.root, "Settings Error", f"Could not reset checklist:\n{error}")
+            return
+        self.refresh_dashboard()
+        self.toast.show("Getting Started checklist reset.", kind="success")
+
+    def open_context_help(self, view_name: str | None = None) -> None:
+        key = view_name or self.current_view_name
+        entry = CONTEXT_HELP.get(key) or CONTEXT_HELP["dashboard"]
+        show_context_help(
+            self.root,
+            self.palette,
+            entry,
+            on_open_article=self.open_help_article,
+        )
+
+    def open_help_article(self, article_id: str) -> None:
+        self.show_view("help")
+        self.help_view.show_article(article_id)
+
+    def open_onboarding(self) -> None:
+        def _finish(target: str | None) -> None:
+            if target:
+                self.show_view(target)
+
+        show_onboarding(self.root, self.palette, on_finish=_finish)
+
+    def open_data_folder(self) -> None:
+        data_dir = self.settings_service.path.parent.parent
+        with contextlib.suppress(OSError):
+            if hasattr(os, "startfile"):
+                os.startfile(str(data_dir))  # type: ignore[attr-defined]
+                return
+        self.toast.show(f"Data folder: {data_dir}", kind="info", duration_ms=5000)
+
+    def open_about(self) -> None:
+        data_dir = self.settings_service.path.parent.parent
+        log_file = data_dir / "logs" / "file-organizer.log"
+
+        def _open_logs() -> None:
+            logs_dir = data_dir / "logs"
+            with contextlib.suppress(OSError):
+                if hasattr(os, "startfile") and logs_dir.is_dir():
+                    os.startfile(str(logs_dir))  # type: ignore[attr-defined]
+
+        show_about(
+            self.root,
+            self.palette,
+            version=__version__,
+            data_dir=str(data_dir),
+            log_file=str(log_file),
+            platform_undo_supported=self.platform_undo_supported,
+            on_open_logs=_open_logs,
+        )
+
+    def toggle_theme_quick(self) -> None:
+        target = ThemePreference.DARK if self.palette.name == "light" else ThemePreference.LIGHT
+        self.set_theme_preference(target)
+
+    def set_reduced_motion(self, enabled: bool) -> None:
+        try:
+            self.settings = self.settings_service.update(reduced_motion=bool(enabled))
+        except StorageError as error:
+            show_error(self.root, "Settings Error", f"Could not save motion preference:\n{error}")
+            self.settings_view.sync_settings(self.settings)
+            return
+        self.animation.set_reduced_motion(self.settings.reduced_motion)
+        self.settings_view.sync_settings(self.settings)
+        msg = "Reduced motion enabled." if enabled else "Smooth animations enabled."
+        self.settings_view.show_feedback(msg, kind="success")
+        self.toast.show(msg, kind="success")
 
     def show_view(self, view_name: str) -> None:
         if view_name not in self.views:
@@ -708,19 +1048,30 @@ class FileOrganizerV2App:
             button.set_active(key == view_name)
         if view_name == "history":
             self.refresh_history()
+        elif view_name == "dashboard":
+            self.refresh_dashboard()
+        elif view_name == "help":
+            self._mark_onboarding_step("visit_help")
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self.palette = palette
         self._style = apply_ttk_theme(self.root, palette)
+        self._brand_frame.configure(bg=palette.sidebar_bg)
+        self._brand_text.configure(bg=palette.sidebar_bg)
+        self._draw_brand_logo(palette)
+        self._style_sidebar_footer(palette)
         for button in self.nav_buttons.values():
             button.apply_palette(palette)
         self.global_banner.apply_palette(palette)
+        self.toast.apply_palette(palette)
+        self.dashboard_view.apply_palette(palette)
         self.organize_view.apply_palette(palette)
         self.analytics_view.apply_palette(palette)
         self.duplicates_view.apply_palette(palette)
         self.history_view.apply_palette(palette)
         self.profiles_view.apply_palette(palette)
         self.rules_view.apply_palette(palette)
+        self.help_view.apply_palette(palette)
         self.settings_view.apply_palette(palette)
 
     # ================================================================
@@ -740,6 +1091,7 @@ class FileOrganizerV2App:
         self.settings_view.show_feedback(
             f"Theme saved: {preference.value.capitalize()}.", kind="success"
         )
+        self.toast.show(f"Switched to {preference.value.capitalize()} theme.", kind="success")
 
     def set_duplicate_strategy(self, strategy: DuplicateStrategy) -> None:
         try:
@@ -1367,6 +1719,7 @@ class FileOrganizerV2App:
 
         self.selected_folder = selected
         self.organize_view.set_folder(selected)
+        self._mark_onboarding_step("select_folder")
         try:
             self.settings = self.settings_service.update(last_folder=selected)
             self.settings_view.sync_settings(self.settings)
@@ -1734,11 +2087,13 @@ class FileOrganizerV2App:
         if self._active_op is not None:
             return
         self._duplicates_generation += 1
+        self._last_duplicate_scan = None
         self.duplicates_view.show_empty_state(
             "This report identifies files with identical content. "
             "No files are deleted, moved, renamed, or modified. "
             "Add one or more folders and click Start Scan."
         )
+        self.refresh_dashboard()
 
     def export_duplicates(self, fmt: str) -> None:
         """Export the current immutable duplicate report using the hardened export service."""
@@ -2047,6 +2402,7 @@ class FileOrganizerV2App:
 
         self._history_cache = {rec.operation_id: rec for rec in records}
         self.history_view.show_records(records, warning=self.history_service.last_load_warning)
+        self.refresh_dashboard()
 
     def _flush_pending_history_refresh(self) -> None:
         if not self._pending_history_refresh:
@@ -2241,6 +2597,7 @@ class FileOrganizerV2App:
         if op_name == "Preview" and isinstance(result, OrganizationPlan):
             self.current_plan = result
             self.organize_view.show_plan(result, dry_run=False)
+            self._mark_onboarding_step("preview_or_dry_run")
             self.status_var.set(f"Preview ready: {len(result.actionable_entries)} file(s) to move.")
             self._sync_controls()
             return
@@ -2254,9 +2611,13 @@ class FileOrganizerV2App:
                 safe_log(self.logger, logging.DEBUG, "ui_analytics_stale_result_dropped")
                 return
             self.analytics_view.show_result(analytics_result)
+            self._mark_onboarding_step("first_action")
             self.status_var.set(
                 f"Analytics complete: {analytics_result.summary.total_files:,} file(s) analyzed "
                 f"in {analytics_result.summary.scan_duration_seconds:.2f}s."
+            )
+            self.toast.show(
+                f"Analyzed {analytics_result.summary.total_files:,} file(s).", kind="success"
             )
             self._sync_controls()
             return
@@ -2269,7 +2630,9 @@ class FileOrganizerV2App:
             ):
                 safe_log(self.logger, logging.DEBUG, "ui_duplicates_stale_result_dropped")
                 return
+            self._last_duplicate_scan = dup_result
             self.duplicates_view.show_result(dup_result)
+            self.refresh_dashboard()
             scope_note = (
                 f" across {dup_result.roots_completed}/{len(dup_result.root_folders)} folders"
                 if dup_result.is_multi_folder
@@ -2285,6 +2648,7 @@ class FileOrganizerV2App:
                 f"{prefix}{rec_note}{scope_note}: {dup_result.group_count:,} group(s) found "
                 f"in {dup_result.total_duration_seconds:.2f}s."
             )
+            self.toast.show(f"Found {dup_result.group_count:,} duplicate group(s).", kind="info")
             self._sync_controls()
             return
 
@@ -2304,8 +2668,13 @@ class FileOrganizerV2App:
         if op_name == "Dry Run" and isinstance(result, DryRunResult):
             self.current_plan = result.plan
             self.organize_view.show_plan(result.plan, dry_run=True)
+            self._mark_onboarding_step("preview_or_dry_run")
             self.status_var.set(
                 f"Dry Run complete: {result.would_move_count} file(s) would move (no changes made)."
+            )
+            self.toast.show(
+                f"Dry Run: {result.would_move_count} file(s) would move (no changes).",
+                kind="success",
             )
             self._sync_controls()
             show_info(
@@ -2324,7 +2693,13 @@ class FileOrganizerV2App:
         if op_name == "Organize":
             moved_count = len(result) if isinstance(result, list) else 0
             self.current_plan = None
+            self.organize_view.set_workflow_step(4)
+            self._mark_onboarding_step("first_action")
             self.status_var.set(f"Organized {moved_count} file(s).")
+            self.toast.show(
+                f"Organized {moved_count} file(s) — Undo available in History.",
+                kind="success",
+            )
             show_info(
                 self.root,
                 "Organization Complete",
@@ -2505,6 +2880,7 @@ class FileOrganizerV2App:
             )
             return
         self._closing = True
+        self.animation.dispose()
         if self._poll_job is not None:
             with contextlib.suppress(tk.TclError):
                 self.root.after_cancel(self._poll_job)

@@ -27,6 +27,8 @@ else:
         validate_custom_category_name,
     )
 
+from .help_content import ContextHelpEntry
+from .icons import draw_vector_icon
 from .theme import ThemePalette, get_mono_font, get_ui_font
 
 _SIZE_UNITS: dict[str, int] = {
@@ -811,9 +813,432 @@ def confirm_quarantine_duplicates(
     return dialog.confirmed
 
 
+class ContextHelpDialog(tk.Toplevel):
+    """Five-part contextual screen explanation opened by each screen's ``?`` button."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        entry: ContextHelpEntry,
+        *,
+        on_open_article: Callable[[str], None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.title(f"About {entry.screen_name}")
+        self.configure(bg=palette.bg)
+        self.geometry("560x500")
+        self.minsize(460, 380)
+        self.transient(parent)
+        self.grab_set()
+
+        outer = ttk.Frame(self, style="TFrame", padding=18)
+        outer.pack(fill="both", expand=True)
+
+        ttk.Label(outer, text=entry.screen_name, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(outer, text="Quick guide to this screen", style="Subtitle.TLabel").pack(
+            anchor="w", pady=(2, 10)
+        )
+
+        # Pack bottom buttons first so they are always reachable.
+        btn_row = ttk.Frame(outer, style="TFrame")
+        btn_row.pack(side="bottom", fill="x", pady=(12, 0))
+        ttk.Button(btn_row, text="Got it", style="Accent.TButton", command=self.destroy).pack(
+            side="right"
+        )
+        if on_open_article is not None:
+
+            def _open() -> None:
+                self.destroy()
+                on_open_article(entry.article_id)
+
+            ttk.Button(
+                btn_row,
+                text="Open full guide in Help & Learn \u2192",
+                style="TButton",
+                command=_open,
+            ).pack(side="left")
+
+        text_frame = ttk.Frame(outer, style="Surface.TFrame")
+        text_frame.pack(fill="both", expand=True)
+        tw = tk.Text(
+            text_frame,
+            wrap="word",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=palette.border,
+            bg=palette.surface,
+            fg=palette.text,
+            padx=14,
+            pady=12,
+            font=(get_ui_font(), 9),
+        )
+        scroll = ttk.Scrollbar(text_frame, orient="vertical", command=tw.yview)
+        tw.configure(yscrollcommand=scroll.set)
+        tw.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        ui = get_ui_font()
+        tw.tag_configure(
+            "h", font=(ui, 10, "bold"), foreground=palette.accent, spacing1=6, spacing3=2
+        )
+        tw.tag_configure("b", font=(ui, 9), foreground=palette.text_secondary, spacing3=6)
+        tw.tag_configure(
+            "warn",
+            font=(ui, 9),
+            foreground=palette.text,
+            background=palette.warning_bg,
+            lmargin1=6,
+            lmargin2=6,
+            spacing1=2,
+            spacing3=4,
+        )
+
+        tw.insert("end", "What this screen does\n", "h")
+        tw.insert("end", f"{entry.what_it_does}\n", "b")
+        tw.insert("end", "Why this feature exists\n", "h")
+        tw.insert("end", f"{entry.why_it_exists}\n", "b")
+        tw.insert("end", "How to use it\n", "h")
+        for idx, step in enumerate(entry.how_to_use, start=1):
+            tw.insert("end", f"{idx}. {step}\n", "b")
+        tw.insert("end", "What happens when you act\n", "h")
+        tw.insert("end", f"{entry.what_happens}\n", "b")
+        tw.insert("end", "Risks & precautions\n", "h")
+        tw.insert("end", f"  {entry.precautions}  \n", "warn")
+        tw.configure(state="disabled")
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+
+class OnboardingDialog(tk.Toplevel):
+    """Interactive 5-step first-launch welcome walkthrough."""
+
+    SLIDES: tuple[tuple[str, str, str, str], ...] = (
+        (
+            "shield",
+            "Welcome to File Organizer",
+            "Organize cluttered folders safely, offline, and without losing data.",
+            "Every operation stays 100% on your computer — no cloud, no account, and "
+            "no third-party runtime dependencies. Existing files are never overwritten.",
+        ),
+        (
+            "organize",
+            "Organize in 5 Simple Steps",
+            "From messy folder to neat categories with full preview.",
+            "1. Select a folder  •  2. Confirm safe defaults (Rename)  •  "
+            "3. Inspect Preview or run Dry Run  •  4. Organize  •  5. Review results or Undo.",
+        ),
+        (
+            "duplicates",
+            "Exact Duplicate Finder",
+            "Find byte-for-byte copies using SHA-256 — never guesses by filename.",
+            "Duplicate Finder scans strictly read-only. There is NO permanent Delete button — "
+            "eligible single-folder duplicates can be moved to reversible Quarantine instead.",
+        ),
+        (
+            "history",
+            "Crash-Safe Persistent Undo",
+            "Change your mind anytime on Windows — even after restarting.",
+            "Operations save with file identities and a write-ahead recovery journal so "
+            "Undo restores files safely without overwriting anything new at the original path.",
+        ),
+        (
+            "help",
+            "Help & Learn Whenever You Need",
+            "Click the ? button on any screen or press F1 for plain-English guidance.",
+            "Explore the built-in searchable Help & Learn center for tutorials, privacy notes, "
+            "troubleshooting, and a friendly glossary. You're ready to start!",
+        ),
+    )
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        *,
+        on_finish: Callable[[str | None], None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.title("Quick Tour — Python File Organizer")
+        self.configure(bg=palette.bg)
+        self.geometry("560x410")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        self._palette = palette
+        self._index = 0
+        self._on_finish = on_finish
+        self.completed = False
+
+        outer = tk.Frame(self, bg=palette.bg, padx=26, pady=22)
+        outer.pack(fill="both", expand=True)
+
+        self._card = tk.Frame(
+            outer,
+            bg=palette.surface,
+            highlightthickness=1,
+            highlightbackground=palette.border,
+            padx=26,
+            pady=24,
+        )
+        self._card.pack(fill="both", expand=True)
+
+        self._icon_canvas = tk.Canvas(
+            self._card, width=56, height=56, bg=palette.surface, bd=0, highlightthickness=0
+        )
+        self._icon_canvas.pack(pady=(4, 12))
+
+        self._title_lbl = tk.Label(
+            self._card,
+            text="",
+            bg=palette.surface,
+            fg=palette.text,
+            font=(get_ui_font(), 15, "bold"),
+        )
+        self._title_lbl.pack()
+        self._sub_lbl = tk.Label(
+            self._card,
+            text="",
+            bg=palette.surface,
+            fg=palette.accent,
+            font=(get_ui_font(), 9, "bold"),
+            wraplength=440,
+            justify="center",
+        )
+        self._sub_lbl.pack(pady=(4, 10))
+        self._body_lbl = tk.Label(
+            self._card,
+            text="",
+            bg=palette.surface,
+            fg=palette.text_secondary,
+            font=(get_ui_font(), 10),
+            wraplength=440,
+            justify="center",
+        )
+        self._body_lbl.pack(expand=True)
+
+        self._dots = tk.Canvas(outer, height=20, bg=palette.bg, bd=0, highlightthickness=0)
+        self._dots.pack(fill="x", pady=(14, 10))
+
+        nav = tk.Frame(outer, bg=palette.bg)
+        nav.pack(fill="x")
+        self.skip_btn = ttk.Button(nav, text="Skip Tour", style="TButton", command=self._skip)
+        self.skip_btn.pack(side="left")
+        self.next_btn = ttk.Button(
+            nav, text="Next \u2192", style="Accent.TButton", command=self._next
+        )
+        self.next_btn.pack(side="right")
+        self.back_btn = ttk.Button(nav, text="\u2190 Back", style="TButton", command=self._back)
+        self.back_btn.pack(side="right", padx=(0, 8))
+
+        self._render()
+        self.bind("<Escape>", lambda _e: self._skip())
+        self.protocol("WM_DELETE_WINDOW", self._skip)
+
+    def _render(self) -> None:
+        icon_name, title, subtitle, body = self.SLIDES[self._index]
+        p = self._palette
+        self._icon_canvas.delete("all")
+        self._icon_canvas.create_oval(2, 2, 54, 54, fill=p.accent_soft, outline=p.border)
+        inner = tk.Canvas(
+            self._icon_canvas, width=26, height=26, bg=p.accent_soft, bd=0, highlightthickness=0
+        )
+        draw_vector_icon(inner, icon_name, p.accent, size=26, stroke=1.8, bg=p.accent_soft)
+        self._icon_canvas.create_window(28, 28, window=inner, anchor="center")
+
+        self._title_lbl.configure(text=title)
+        self._sub_lbl.configure(text=subtitle)
+        self._body_lbl.configure(text=body)
+
+        self._dots.delete("all")
+        n = len(self.SLIDES)
+        cx0 = 250 - (n - 1) * 10
+        for i in range(n):
+            cx = cx0 + i * 20
+            color = p.accent if i == self._index else p.border_strong
+            r = 5 if i == self._index else 4
+            self._dots.create_oval(cx - r, 10 - r, cx + r, 10 + r, fill=color, outline="")
+
+        self.back_btn.configure(state="normal" if self._index > 0 else "disabled")
+        is_last = self._index == n - 1
+        self.next_btn.configure(text="Start Organizing \u2192" if is_last else "Next \u2192")
+
+    def _back(self) -> None:
+        if self._index > 0:
+            self._index -= 1
+            self._render()
+
+    def _next(self) -> None:
+        if self._index < len(self.SLIDES) - 1:
+            self._index += 1
+            self._render()
+        else:
+            self.completed = True
+            self.destroy()
+            if self._on_finish is not None:
+                self._on_finish("organize")
+
+    def _skip(self) -> None:
+        self.completed = True
+        self.destroy()
+        if self._on_finish is not None:
+            self._on_finish(None)
+
+
+class AboutDialog(tk.Toplevel):
+    """Clean About & Diagnostics dialog showing version, privacy, and data paths."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        palette: ThemePalette,
+        *,
+        version: str,
+        data_dir: str,
+        log_file: str,
+        platform_undo_supported: bool,
+        on_open_logs: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.title("About Python File Organizer")
+        self.configure(bg=palette.bg)
+        self.geometry("500x400")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        outer = tk.Frame(self, bg=palette.bg, padx=24, pady=20)
+        outer.pack(fill="both", expand=True)
+
+        header = tk.Frame(outer, bg=palette.bg)
+        header.pack(fill="x", pady=(0, 14))
+        ic = tk.Canvas(header, width=48, height=48, bg=palette.bg, bd=0, highlightthickness=0)
+        ic.pack(side="left", padx=(0, 12))
+        ic.create_oval(2, 2, 46, 46, fill=palette.accent_soft, outline=palette.border)
+        inner = tk.Canvas(
+            ic, width=24, height=24, bg=palette.accent_soft, bd=0, highlightthickness=0
+        )
+        draw_vector_icon(
+            inner, "shield", palette.accent, size=24, stroke=1.8, bg=palette.accent_soft
+        )
+        ic.create_window(24, 24, window=inner, anchor="center")
+
+        ht = tk.Frame(header, bg=palette.bg)
+        ht.pack(side="left", fill="x")
+        ttk.Label(ht, text="Python File Organizer", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(ht, text=f"Version {version}  \u2022  MIT License", style="Subtitle.TLabel").pack(
+            anchor="w"
+        )
+
+        card = tk.Frame(
+            outer,
+            bg=palette.surface,
+            highlightthickness=1,
+            highlightbackground=palette.border,
+            padx=16,
+            pady=14,
+        )
+        card.pack(fill="both", expand=True)
+        undo_txt = (
+            "Supported (Windows identity-verified + WAL journal)"
+            if platform_undo_supported
+            else "Disabled on POSIX (NOT_UNDOABLE)"
+        )
+        info = [
+            ("Privacy:", "100% offline — zero uploads, zero telemetry"),
+            ("Runtime:", "Python standard library + Tkinter (zero runtime deps)"),
+            ("Persistent Undo:", undo_txt),
+            ("Data folder:", data_dir),
+            ("Log file:", log_file),
+        ]
+        for label, value in info:
+            r = tk.Frame(card, bg=palette.surface)
+            r.pack(fill="x", pady=3)
+            tk.Label(
+                r,
+                text=label,
+                width=15,
+                anchor="w",
+                bg=palette.surface,
+                fg=palette.text_muted,
+                font=(get_ui_font(), 9, "bold"),
+            ).pack(side="left")
+            tk.Label(
+                r,
+                text=value,
+                anchor="w",
+                justify="left",
+                wraplength=280,
+                bg=palette.surface,
+                fg=palette.text,
+                font=(get_ui_font(), 9),
+            ).pack(side="left", fill="x", expand=True)
+
+        btns = tk.Frame(outer, bg=palette.bg)
+        btns.pack(fill="x", pady=(14, 0))
+        if on_open_logs is not None:
+            ttk.Button(btns, text="Open Logs Folder", style="TButton", command=on_open_logs).pack(
+                side="left"
+            )
+        ttk.Button(btns, text="Close", style="Accent.TButton", command=self.destroy).pack(
+            side="right"
+        )
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+
+def show_context_help(
+    parent: tk.Misc,
+    palette: ThemePalette,
+    entry: ContextHelpEntry,
+    *,
+    on_open_article: Callable[[str], None] | None = None,
+) -> None:
+    dialog = ContextHelpDialog(parent, palette, entry, on_open_article=on_open_article)
+    parent.wait_window(dialog)
+
+
+def show_onboarding(
+    parent: tk.Misc,
+    palette: ThemePalette,
+    *,
+    on_finish: Callable[[str | None], None] | None = None,
+) -> bool:
+    dialog = OnboardingDialog(parent, palette, on_finish=on_finish)
+    parent.wait_window(dialog)
+    return dialog.completed
+
+
+def show_about(
+    parent: tk.Misc,
+    palette: ThemePalette,
+    *,
+    version: str,
+    data_dir: str,
+    log_file: str,
+    platform_undo_supported: bool,
+    on_open_logs: Callable[[], None] | None = None,
+) -> None:
+    dialog = AboutDialog(
+        parent,
+        palette,
+        version=version,
+        data_dir=data_dir,
+        log_file=log_file,
+        platform_undo_supported=platform_undo_supported,
+        on_open_logs=on_open_logs,
+    )
+    parent.wait_window(dialog)
+
+
 __all__ = [
+    "AboutDialog",
+    "ContextHelpDialog",
     "CustomCategoriesDialog",
     "DetailDialog",
+    "OnboardingDialog",
     "ProfileEditorDialog",
     "QuarantineConfirmDialog",
     "RuleEditorDialog",
@@ -824,7 +1249,10 @@ __all__ = [
     "confirm_quarantine_duplicates",
     "confirm_undo",
     "confirm_update_profile",
+    "show_about",
+    "show_context_help",
     "show_error",
     "show_info",
+    "show_onboarding",
     "show_warning",
 ]

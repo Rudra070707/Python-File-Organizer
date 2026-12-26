@@ -20,7 +20,7 @@ if __package__ and __package__.count(".") >= 2:
         format_duplicate_group_details,
         format_duplicates_status_meta,
     )
-    from ..widgets import CardFrame, StatCard, StatusBanner
+    from ..widgets import CardFrame, StatCard, StatusBanner, ViewHeader
 else:
     from core.duplicates import DuplicateGroup, DuplicateScanResult, DuplicateScanStatus
     from presentation.dialogs import DetailDialog
@@ -34,7 +34,7 @@ else:
         format_duplicate_group_details,
         format_duplicates_status_meta,
     )
-    from presentation.widgets import CardFrame, StatCard, StatusBanner
+    from presentation.widgets import CardFrame, StatCard, StatusBanner, ViewHeader
 
 _MIN_SIZE_OPTIONS: tuple[tuple[str, int], ...] = (
     ("All sizes", 0),
@@ -79,6 +79,7 @@ class DuplicatesView(ttk.Frame):
         on_export_json: Callable[[], None] | None = None,
         on_quarantine: Callable[[], None] | None = None,
         on_open_quarantine: Callable[[], None] | None = None,
+        on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
@@ -104,23 +105,21 @@ class DuplicatesView(ttk.Frame):
         self._result_stale = False
         self._suspend_filters = False
 
-        # Header with explicit non-recursive-by-default toggle
-        header = ttk.Frame(self, style="TFrame")
-        header.pack(fill="x", pady=(0, 4))
-        title_box = ttk.Frame(header, style="TFrame")
-        title_box.pack(side="left", fill="x", expand=True)
-        ttk.Label(title_box, text="Duplicate Finder", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            title_box,
-            text=(
+        # Header with contextual help (?) button & explicit non-recursive toggle
+        self.header = ViewHeader(
+            self,
+            palette,
+            title="Duplicate Finder",
+            subtitle=(
                 "Find exact SHA-256 duplicates across one or multiple folders "
                 "(read-only; never deletes)."
             ),
-            style="Subtitle.TLabel",
-        ).pack(anchor="w", pady=(1, 0))
+            on_context_help=on_context_help,
+        )
+        self.header.pack(fill="x", pady=(0, 6))
         self.recursive_var = tk.BooleanVar(value=False)
         self.recursive_check = ttk.Checkbutton(
-            header,
+            self.header.actions_frame,
             text="Include subfolders",
             variable=self.recursive_var,
             command=self._handle_recursive_toggle,
@@ -994,6 +993,7 @@ class DuplicatesView(ttk.Frame):
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
+        self.header.apply_palette(palette)
         self._folder_card.apply_palette(palette)
         self._apply_roots_listbox_palette(palette)
         self._secondary_meta_label.configure(background=palette.bg)
