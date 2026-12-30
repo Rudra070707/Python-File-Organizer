@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
@@ -227,7 +228,8 @@ class HistoryView(ttk.Frame):
             "<Configure>",
             lambda e: self._detail_label.configure(wraplength=max(240, e.width - 12)),
         )
-        self._detail_card.after_idle(self._detail_card._sync_requested_size)
+        self._detail_sync_job: str | None = self._detail_card.after_idle(self._run_detail_sync)
+        self._detail_card.bind("<Destroy>", self._cancel_detail_sync, add="+")
 
         self._table_card = CardFrame(self, palette, padding=6)
         self._table_card.pack(fill="both", expand=True)
@@ -285,6 +287,18 @@ class HistoryView(ttk.Frame):
         self.tree.bind("<Return>", lambda _e: self._handle_details())
         self._configure_tree_tags(palette)
         self._sync_empty_state()
+
+    def _run_detail_sync(self) -> None:
+        self._detail_sync_job = None
+        self._detail_card._sync_requested_size()
+
+    def _cancel_detail_sync(self, event: tk.Event | None = None) -> None:
+        if event is not None and event.widget is not self._detail_card:
+            return
+        if self._detail_sync_job is not None:
+            with contextlib.suppress(tk.TclError):
+                self._detail_card.after_cancel(self._detail_sync_job)
+            self._detail_sync_job = None
 
     @property
     def empty_state_kind(self) -> str | None:

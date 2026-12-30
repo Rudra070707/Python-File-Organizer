@@ -8,7 +8,8 @@
 ;      ISCC.exe /DAppVersion=3.0.0.dev0 /DAppFileVersion=3.0.0.0 /DSourceDistDir=..\dist\FileOrganizer packaging\installer.iss
 ;
 ; Design guarantees:
-;   - Per-user install (no admin UAC prompt required): {localappdata}\Programs\<AppFolder>
+;   - Per-user install (no admin UAC prompt required): {autopf}\<AppFolder>
+;     (resolves to {localappdata}\Programs\<AppFolder> under PrivilegesRequired=lowest)
 ;   - Clean upgrade: fixed AppId GUID preserves upgrade detection across versions.
 ;   - User-data preservation: uninstall NEVER deletes %LOCALAPPDATA%\FileOrganizer\
 ;     (settings, rules, profiles, history, Undo WAL journal, and logs stay intact).

@@ -1914,7 +1914,7 @@ class FileOrganizerApp:
 
 
 def start_app():
-    """Create and start the File Organizer v2.0 application."""
+    """Create and start the File Organizer desktop application."""
     if __package__:
         from .presentation import start_v2_app
     else:

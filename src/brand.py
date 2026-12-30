@@ -3,7 +3,7 @@
 Separates:
   1. Public-facing display branding (safe to update once a final brand name is
      cleared and approved; currently kept as ``File Organizer`` / ``Python File
-     Organizer`` pending naming-conflict resolution for provisional ``Ordinex``).
+     Organizer`` pending final brand/trademark approval).
   2. Compatibility-locked storage, IPC, quarantine, and export identifiers.
      Do NOT change compatibility-locked constants without a tested, reversible
      migration strategy covering existing user data, Undo journals, and

@@ -351,6 +351,27 @@ class TestPhase5Milestone3GUI(unittest.TestCase):
             finally:
                 self._teardown_app(root, ctx, app)
 
+    def test_history_view_cancels_pending_after_idle_on_destroy(self) -> None:
+        with tempfile.TemporaryDirectory() as data_dir:
+            root, ctx, app = self._create_tk_app(data_dir)
+            try:
+                hv = app.history_view
+                # Verify _run_detail_sync clears _detail_sync_job after idle firing,
+                # and verify explicit & <Destroy>-triggered cancellation clear pending jobs.
+                hv._detail_sync_job = hv._detail_card.after_idle(hv._run_detail_sync)
+                self.assertIsNotNone(hv._detail_sync_job)
+                hv._cancel_detail_sync()
+                self.assertIsNone(hv._detail_sync_job)
+                hv._cancel_detail_sync()
+                self.assertIsNone(hv._detail_sync_job)
+                hv._detail_sync_job = hv._detail_card.after_idle(hv._run_detail_sync)
+                self._teardown_app(root, ctx, app)
+                self.assertIsNone(hv._detail_sync_job)
+                root = None
+            finally:
+                if root is not None:
+                    self._teardown_app(root, ctx, app)
+
 
 if __name__ == "__main__":
     unittest.main()

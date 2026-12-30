@@ -181,9 +181,35 @@ jobs:
           $iconSize = "$($icon.Width)x$($icon.Height)"
           $icon.Dispose()
 
+          $badPywin = @(Get-ChildItem -Path $bundleDir -Recurse -File | Where-Object { $_.Name -match '^(pywin|win32|pythoncom)' })
+          if ($badPywin.Count -gt 0) {
+            throw "Unexpected pywin32 binaries bundled: $($badPywin.Name -join ', ')"
+          }
+
+          $badLeaks = @(Get-ChildItem -Path $bundleDir -Recurse -File | Where-Object {
+            $_.FullName -match '(__pycache__|\.py[co]$|\.env($|\.))' -or $_.Name -match '^(pytest|hypothesis|ruff|bandit|pyrefly)'
+          })
+          if ($badLeaks.Count -gt 0) {
+            throw "Unexpected dev/cache files bundled: $($badLeaks.Name -join ', ')"
+          }
+
+          $requiredNotices = @(
+            "_internal\LICENSE",
+            "_internal\THIRD_PARTY_NOTICES.txt",
+            "_internal\licenses\pyinstaller\COPYING.txt",
+            "_internal\licenses\python\LICENSE.txt",
+            "_internal\_tk_data\license.terms"
+          )
+          foreach ($rel in $requiredNotices) {
+            $noticePath = Join-Path $bundleDir $rel
+            if (-not (Test-Path -Path $noticePath -PathType Leaf)) {
+              throw "Missing required license notice in bundle: $rel"
+            }
+          }
+
           $fileCount = (Get-ChildItem -Path $bundleDir -Recurse -File).Count
           $totalBytes = (Get-ChildItem -Path $bundleDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
-          Write-Output "EXE_BYTES=$($exeInfo.Length) FILE_COUNT=$fileCount TOTAL_BYTES=$totalBytes VERSION=$($vi.FileVersion) RAW=$($vi.FileVersionRaw) ICON=$iconSize"
+          Write-Output "EXE_BYTES=$($exeInfo.Length) FILE_COUNT=$fileCount TOTAL_BYTES=$totalBytes VERSION=$($vi.FileVersion) RAW=$($vi.FileVersionRaw) ICON=$iconSize PYWIN32=$($badPywin.Count) LEAKS=$($badLeaks.Count) LICENSES=$($requiredNotices.Count)/$($requiredNotices.Count)"
 
       - name: Upload CI validation artifact (not a release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

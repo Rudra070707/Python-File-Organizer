@@ -3269,7 +3269,7 @@ def _show_startup_dialog(title: str, message: str, *, error: bool = False) -> No
 
 
 def start_v2_app(*, base_dir: PathLike | None = None) -> int:
-    """Launch Python File Organizer v2.0 with single-instance protection and recovery."""
+    """Launch Python File Organizer with single-instance protection and recovery."""
     enable_windows_dpi_awareness()
 
     try:

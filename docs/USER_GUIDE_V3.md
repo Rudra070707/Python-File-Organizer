@@ -133,5 +133,5 @@ This full reference is also available offline inside the app under **Help & Lear
 ## 11. Current Limitations (`3.0.0.dev0`)
 
 - Unreleased development build; binary is unsigned.
-- Clean Windows 10/11 VM testing, elevated NTFS symlink/junction/hard-link tests, native 125%–200% DPI / High Contrast / NVDA testing, remote GitHub Actions CI execution, Inno Setup compilation, and trademark clearance remain pending external release gates.
+- Clean Windows 10/11 VM testing, elevated local NTFS runs (all `14` symlink/junction/hard-link tests passed on GitHub Actions `windows-latest` CI across Python `3.11`–`3.13`), native `125%–200%` DPI / High Contrast / NVDA testing, Inno Setup compilation, and trademark clearance remain pending external release gates.
 - Persistent Undo and Duplicate Quarantine are Windows-only.

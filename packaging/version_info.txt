@@ -3,8 +3,8 @@
 # Windows PE version-information resource for PyInstaller.
 # Update filevers, prodvers, flags, FileVersion, and ProductVersion together
 # whenever src/version.py changes.
-#   - Development / prerelease builds (e.g. 2.0.0.dev0): flags=0x2 (VS_FF_PRERELEASE)
-#   - Final release builds (e.g. 2.0.0): flags=0x0
+#   - Development / prerelease builds (e.g. 3.0.0.dev0): flags=0x2 (VS_FF_PRERELEASE)
+#   - Final release builds (e.g. 3.0.0): flags=0x0
 VSVersionInfo(
     ffi=FixedFileInfo(
         filevers=(3, 0, 0, 0),
