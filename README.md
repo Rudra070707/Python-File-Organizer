@@ -2,7 +2,9 @@
 
 A free, offline Windows desktop application that safely organizes cluttered folders, finds exact duplicate files, analyzes storage usage, and lets you undo changes without ever overwriting existing files.
 
-**Version `2.0.0`** · **Windows Standalone App (No Python Needed)** · **Standard-Library-Only Source** · **MIT License**
+**Version `2.0.0`** (latest published stable release) · **Windows Standalone App (No Python Needed)** · **Standard-Library-Only Source** · **MIT License**
+
+> **Development Branch Notice:** `development/v3.0` (`3.0.0.dev0`, **unreleased**) adds a redesigned 9-view UI, Help & Learn center, onboarding tour, keyboard shortcut reference, guided empty states, and enhanced History/Undo/Quarantine workflows. See [`docs/USER_GUIDE_V3.md`](docs/USER_GUIDE_V3.md) and [`CHANGELOG.md`](CHANGELOG.md). Published downloads below are for stable **`v2.0.0`**.
 
 ---
 
@@ -116,7 +118,10 @@ Read [`SECURITY.md`](SECURITY.md) for full details and vulnerability reporting.
 
 | Guide | Purpose |
 |---|---|
-| **[`USER_GUIDE.md`](USER_GUIDE.md)** | Complete beginner-friendly guide covering all 7 views, shortcuts, Undo, troubleshooting, and uninstallation |
+| **[`USER_GUIDE.md`](USER_GUIDE.md)** | Complete beginner-friendly guide for stable `v2.0.0` (all 7 views, shortcuts, Undo, troubleshooting, uninstallation) |
+| **[`docs/USER_GUIDE_V3.md`](docs/USER_GUIDE_V3.md)** | Beginner-friendly guide for **unreleased `v3.0.0.dev0`** (all 9 views, shortcuts, guided states, Undo/Quarantine) |
+| **[`docs/ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md)** | Layered architecture, safety invariants, threading, accessibility, and dev/build commands for `v3.0.0.dev0` |
+| **[`src/brand.py`](src/brand.py)** | Centralized public display identity and compatibility-locked storage, log, quarantine, IPC, and export IDs |
 | **[`docs/DUPLICATE_FINDER.md`](docs/DUPLICATE_FINDER.md)** | Detailed Duplicate Finder modes, diagnostics, quarantine rules, and CSV/JSON schemas |
 | **[`CHANGELOG.md`](CHANGELOG.md)** | Full release history for `v1.0.0` and `v2.0.0` |
 | **[`SECURITY.md`](SECURITY.md)** | Security guarantees, residual risks, and reporting guidance |

@@ -100,3 +100,22 @@ FileOrganizer-v1.0.0-Windows.zip
 * Added targeted tests for real no-clobber move behavior, destination file/directory race conditions, Windows locked-file handling, simulated cross-volume and POSIX hardlink moves, partial-copy and source-unlink cleanup, identity-checked cleanup and replacement-file preservation, mid-copy source modification detection, Win32 `CreateFileW` no-follow source opening, linked selected-root organize/rollback/undo and descendant rejection, `_is_junction` fallback, empty re-organize Undo preservation, transient `OSError` and root-validation Undo preservation, `tk.TclError` shutdown safety, button state/color restoration across repeated busy/idle transitions (mocked and real Tk widgets), and non-display GUI/entry-point behavior (`tests/test_gui.py`).
 * Verified `482 passed, 14 skipped, 524 subtests passed` with `79%` overall branch coverage across `src/` (`11,919` statements, `3,498` branches) in WP6-C9-R1 (14 expected Windows privilege skips: symlinks return `WinError 1314`; NTFS junctions and hard links return `WinError 5`), plus clean Ruff lint and format checks.
 * Known `v2.0.0` limitations: unsigned Windows binary (SmartScreen prompt possible), interactive mouse-click walkthrough inside frozen `FileOrganizer.exe`, elevated NTFS symlink/junction/hard-link tests (14 skipped tests), clean-machine Windows 10/11 VM checks, and intentionally disabled POSIX persistent Undo.
+
+---
+
+## [3.0.0.dev0] - Unreleased (`development/v3.0`)
+
+### Added
+
+* Redesigned 9-view desktop shell (`Home`, `Organize`, `Duplicates`, `Analytics`, `History`, `Profiles`, `Rules`, `Help & Learn`, `Settings`) with `ThemePalette` Light/Dark/System tokens, `AnimationManager` reduced-motion support, contextual `?` / `F1` help, welcome tour, and `src/brand.py` separation between public display branding and compatibility-locked identifiers.
+* Safer **Organize** workflow: enriched confirmation dialog (folder name, duplicate policy, rename/skip counts, Undo readiness), verified **Open Folder**, persistent post-Organize completion feedback at step **5 (Results)** with **View in History** action, live in-view progress and immediate cancellation banners, dynamic disabled-state tooltips, active-filter count badge, guided empty states (`no_folder`, `no_files`, `filtered_empty`, `loading`, `no_preview`), and plain-English error recovery hints.
+* **Duplicate Finder** parity: collapsible **Search & Filters** section displaying `(N active)` even when collapsed, contextual **View in History** action on quarantine completion, and stricter `QuarantineConfirmDialog` wording distinguishing quarantine movement from permanent deletion and disk-space recovery (only claiming retained copies verified in `plan.affected_group_remaining`).
+* **Storage Analytics**: verified **Open Folder** action delegating to `_open_verified_directory()`.
+* **History & Undo**: contextual **Open Source** and **Open Destination** / **Open Quarantine** actions (3-tier link/junction validation), compact in-memory selected-operation summary strip, guided empty/loading/filtered/error states, and enriched `confirm_undo(...)` dialog with honest non-guarantee wording and journal-protection guidance.
+* **Keyboard discoverability & accessibility**: `grid_remove()` hidden-view focus isolation, focusable/keyboard-operable Dashboard cards/tiles/chips/rows, accurate `Quarantined (logical)` KPI caption, single-source-of-truth `KEYBOARD_SHORTCUTS` and `gs-shortcuts` Help & Learn article, Settings **Keyboard Shortcuts** link, live effective theme status, and fixed `RulesView` shortcut footer (`Ctrl+1–9`, `F1`).
+* **Packaging & developer docs**: `packaging/installer.iss` per-user Inno Setup template (uncompiled locally), `docs/USER_GUIDE_V3.md`, `docs/ARCHITECTURE_V3.md`, `docs/V3_BRAND_APPROVAL_PACKAGE.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `AGENTS.md`, `pyrefly.toml`, `bandit.yaml`, and PID-verified `tools/gui_smoke/smoke_test.py`.
+
+### Status & Pending External Release Gates
+
+* Unreleased development baseline — `v2.0.0` remains the latest published stable release.
+* Pending external gates: elevated Admin NTFS tests (`14` skips), clean Windows 10/11 VM checks, native 125%–200% DPI / High Contrast / Accessibility Insights / NVDA testing, remote GitHub Actions CI run, Inno Setup compilation & code signing decision, and live trademark/domain clearance before any brand rename.
