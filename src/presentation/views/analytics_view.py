@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tkinter as tk
 from collections.abc import Callable, Sequence
 from tkinter import ttk
@@ -469,7 +470,10 @@ class AnalyticsView(ttk.Frame):
         self.ext_search_var = tk.StringVar(value="")
         self.ext_search_entry = ttk.Entry(ext_bar, textvariable=self.ext_search_var)
         self.ext_search_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.ext_search_var.trace_add("write", lambda *_a: self._refresh_extensions_table())
+        self._ext_search_trace_id: str | None = self.ext_search_var.trace_add(
+            "write", lambda *_a: self._refresh_extensions_table()
+        )
+        self.bind("<Destroy>", self._cleanup_traces, add="+")
         ttk.Button(
             ext_bar, text="Clear", style="Compact.TButton", command=self.clear_extension_search
         ).pack(side="left")
@@ -519,7 +523,9 @@ class AnalyticsView(ttk.Frame):
         self.lf_search_var = tk.StringVar(value="")
         self.lf_search_entry = ttk.Entry(lf_bar, textvariable=self.lf_search_var)
         self.lf_search_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.lf_search_var.trace_add("write", lambda *_a: self._refresh_largest_table())
+        self._lf_search_trace_id: str | None = self.lf_search_var.trace_add(
+            "write", lambda *_a: self._refresh_largest_table()
+        )
 
         ttk.Label(lf_bar, text="Category:", style="TLabel").pack(side="left", padx=(0, 4))
         self.lf_category_var = tk.StringVar(value="All")
@@ -602,6 +608,22 @@ class AnalyticsView(ttk.Frame):
         self.age_tree.configure(yscrollcommand=age_scroll.set)
         self.age_tree.pack(side="left", fill="both", expand=True)
         age_scroll.pack(side="right", fill="y")
+
+    def _cleanup_traces(self, event: tk.Event | None = None) -> None:
+        """Remove registered StringVar write traces once when this view is destroyed."""
+        if event is not None and event.widget is not self:
+            return
+        ext_trace = getattr(self, "_ext_search_trace_id", None)
+        if ext_trace is not None:
+            self._ext_search_trace_id = None
+            with contextlib.suppress(tk.TclError):
+                # Tcl may already have torn down the variable during root destruction.
+                self.ext_search_var.trace_remove("write", ext_trace)
+        lf_trace = getattr(self, "_lf_search_trace_id", None)
+        if lf_trace is not None:
+            self._lf_search_trace_id = None
+            with contextlib.suppress(tk.TclError):
+                self.lf_search_var.trace_remove("write", lf_trace)
 
     # ================================================================
     # PUBLIC API

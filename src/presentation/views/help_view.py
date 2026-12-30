@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
@@ -69,7 +70,10 @@ class HelpView(ttk.Frame):
         self.search_var = tk.StringVar(value="")
         self.search_entry = ttk.Entry(srow, textvariable=self.search_var)
         self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
-        self.search_var.trace_add("write", lambda *_a: self._apply_filter())
+        self._search_trace_id: str | None = self.search_var.trace_add(
+            "write", lambda *_a: self._apply_filter()
+        )
+        self.bind("<Destroy>", self._cleanup_traces, add="+")
 
         ttk.Label(srow, text="Topic:", style="Card.TLabel").pack(side="left", padx=(0, 6))
         self.category_var = tk.StringVar(value="All Topics")
@@ -174,6 +178,17 @@ class HelpView(ttk.Frame):
         self.apply_palette(palette)
         self._apply_filter()
         self.show_article(HELP_ARTICLES[0].article_id)
+
+    def _cleanup_traces(self, event: tk.Event | None = None) -> None:
+        """Remove the search StringVar write trace once when this view is destroyed."""
+        if event is not None and event.widget is not self:
+            return
+        if self._search_trace_id is not None:
+            trace_id = self._search_trace_id
+            self._search_trace_id = None
+            with contextlib.suppress(tk.TclError):
+                # Tcl may already have torn down the variable during root destruction.
+                self.search_var.trace_remove("write", trace_id)
 
     @property
     def current_article_id(self) -> str:

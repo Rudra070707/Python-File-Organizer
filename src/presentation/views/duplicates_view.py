@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tkinter as tk
 from collections.abc import Callable, Sequence
@@ -333,7 +334,10 @@ class DuplicatesView(ttk.Frame):
         self.search_var = tk.StringVar(value="")
         self.search_entry = ttk.Entry(filter_bar, textvariable=self.search_var, width=10)
         self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
-        self.search_var.trace_add("write", lambda *_a: self._apply_filters())
+        self._search_trace_id: str | None = self.search_var.trace_add(
+            "write", lambda *_a: self._apply_filters()
+        )
+        self.bind("<Destroy>", self._cleanup_traces, add="+")
 
         self.diagnostics_button = ttk.Button(
             filter_bar,
@@ -420,6 +424,17 @@ class DuplicatesView(ttk.Frame):
             has_folder=bool(self._selected_folders),
             cancellable=False,
         )
+
+    def _cleanup_traces(self, event: tk.Event | None = None) -> None:
+        """Remove the search StringVar write trace once when this view is destroyed."""
+        if event is not None and event.widget is not self:
+            return
+        if self._search_trace_id is not None:
+            trace_id = self._search_trace_id
+            self._search_trace_id = None
+            with contextlib.suppress(tk.TclError):
+                # Tcl may already have torn down the variable during root destruction.
+                self.search_var.trace_remove("write", trace_id)
 
     # ================================================================
     # PUBLIC PROPERTIES & SELECTION API

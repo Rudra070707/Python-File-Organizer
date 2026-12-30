@@ -154,7 +154,10 @@ class HistoryView(ttk.Frame):
         self.search_var = tk.StringVar(value="")
         self.search_entry = ttk.Entry(q_row1, textvariable=self.search_var)
         self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.search_var.trace_add("write", self._handle_query_changed)
+        self._search_trace_id: str | None = self.search_var.trace_add(
+            "write", self._handle_query_changed
+        )
+        self.bind("<Destroy>", self._cleanup_traces, add="+")
 
         ttk.Label(q_row1, text="Filter:", style="TLabel").pack(side="left", padx=(0, 4))
         self.filter_var = tk.StringVar(value=_HISTORY_FILTERS[0][1])
@@ -287,6 +290,17 @@ class HistoryView(ttk.Frame):
         self.tree.bind("<Return>", lambda _e: self._handle_details())
         self._configure_tree_tags(palette)
         self._sync_empty_state()
+
+    def _cleanup_traces(self, event: tk.Event | None = None) -> None:
+        """Remove the search StringVar write trace once when this view is destroyed."""
+        if event is not None and event.widget is not self:
+            return
+        if self._search_trace_id is not None:
+            trace_id = self._search_trace_id
+            self._search_trace_id = None
+            with contextlib.suppress(tk.TclError):
+                # Tcl may already have torn down the variable during root destruction.
+                self.search_var.trace_remove("write", trace_id)
 
     def _run_detail_sync(self) -> None:
         self._detail_sync_job = None
