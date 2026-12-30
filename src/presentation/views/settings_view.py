@@ -7,11 +7,13 @@ from collections.abc import Callable
 from tkinter import ttk
 
 if __package__ and __package__.count(".") >= 2:
+    from ...brand import PRODUCT_NAME
     from ...core.models import DuplicateStrategy
     from ...services.settings_service import AppSettings, ThemePreference
     from ..theme import ThemePalette
     from ..widgets import CardFrame, StatusBanner, ViewHeader
 else:
+    from brand import PRODUCT_NAME
     from core.models import DuplicateStrategy
     from presentation.theme import ThemePalette
     from presentation.widgets import CardFrame, StatusBanner, ViewHeader
@@ -36,10 +38,13 @@ class SettingsView(ttk.Frame):
         on_reset_onboarding: Callable[[], None] | None = None,
         on_open_about: Callable[[], None] | None = None,
         on_open_data_folder: Callable[[], None] | None = None,
+        on_open_shortcuts: Callable[[], None] | None = None,
         on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
+        self._busy = False
+        self._has_last_folder = bool(settings.last_folder)
         self._on_theme_change = on_theme_change
         self._on_strategy_change = on_strategy_change
         self._on_reduced_motion_change = on_reduced_motion_change
@@ -95,11 +100,18 @@ class SettingsView(ttk.Frame):
         self.reduced_motion_var = tk.BooleanVar(value=settings.reduced_motion)
         self.reduced_motion_check = ttk.Checkbutton(
             self._appearance_card.body,
-            text="Reduce animations (instant transitions & static progress/charts)",
+            text="Reduce animations (applies immediately to hover transitions, progress, charts, and toasts)",
             variable=self.reduced_motion_var,
             command=self._handle_reduced_motion,
         )
         self.reduced_motion_check.pack(anchor="w", pady=(10, 0))
+
+        self.theme_status_var = tk.StringVar(value="")
+        ttk.Label(
+            self._appearance_card.body,
+            textvariable=self.theme_status_var,
+            style="CardMuted.TLabel",
+        ).pack(anchor="w", pady=(6, 0))
 
         # Duplicate handling card
         self._dup_card = CardFrame(self, palette, padding=14)
@@ -141,6 +153,7 @@ class SettingsView(ttk.Frame):
             anchor="w"
         )
         self.last_folder_var = tk.StringVar(value=settings.last_folder or "(none)")
+        self.last_folder_hint_var = tk.StringVar(value="")
         row = ttk.Frame(self._folder_card.body, style="Surface.TFrame")
         row.pack(fill="x", pady=(6, 0))
         ttk.Label(row, textvariable=self.last_folder_var, style="Card.TLabel").pack(
@@ -150,20 +163,32 @@ class SettingsView(ttk.Frame):
             row, text="Clear Saved Folder", command=on_clear_last_folder
         )
         self.clear_folder_button.pack(side="right")
+        ttk.Label(
+            self._folder_card.body,
+            textvariable=self.last_folder_hint_var,
+            style="CardMuted.TLabel",
+        ).pack(anchor="w", pady=(4, 0))
 
-        # Onboarding & About card
+        # Onboarding, Help & Diagnostics card
         self._extras_card = CardFrame(self, palette, padding=14)
         self._extras_card.pack(fill="x")
         ttk.Label(
-            self._extras_card.body, text="Guided Tour & Diagnostics", style="CardTitle.TLabel"
+            self._extras_card.body, text="Guided Tour, Help & Diagnostics", style="CardTitle.TLabel"
         ).pack(anchor="w")
         ttk.Label(
             self._extras_card.body,
-            text="Replay the welcome walkthrough, reset the Home checklist, or inspect app info and logs.",
+            text="Replay the welcome walkthrough, browse keyboard shortcuts, reset the Home checklist, or inspect app info and logs.",
             style="CardMuted.TLabel",
         ).pack(anchor="w", pady=(2, 8))
         erow = ttk.Frame(self._extras_card.body, style="Surface.TFrame")
         erow.pack(anchor="w")
+        self.shortcuts_button = ttk.Button(
+            erow,
+            text="Keyboard Shortcuts",
+            style="Compact.TButton",
+            command=on_open_shortcuts or (lambda: None),
+        )
+        self.shortcuts_button.pack(side="left", padx=(0, 8))
         self.replay_tour_button = ttk.Button(
             erow,
             text="Replay Quick Tour",
@@ -187,11 +212,20 @@ class SettingsView(ttk.Frame):
         self.open_data_button.pack(side="left", padx=(0, 8))
         self.about_button = ttk.Button(
             erow,
-            text="About File Organizer",
+            text=f"About {PRODUCT_NAME}",
             style="Compact.TButton",
             command=on_open_about or (lambda: None),
         )
         self.about_button.pack(side="left")
+        self.sync_settings(settings)
+
+    def _update_theme_status(self) -> None:
+        effective = self._palette.name.capitalize()
+        pref = self.theme_var.get()
+        if pref == ThemePreference.SYSTEM.value:
+            self.theme_status_var.set(f"Active now: {effective} (following Windows System setting)")
+        else:
+            self.theme_status_var.set(f"Active now: {effective}")
 
     def _handle_theme(self) -> None:
         self._on_theme_change(ThemePreference(self.theme_var.get()))
@@ -204,6 +238,7 @@ class SettingsView(ttk.Frame):
             self._on_reduced_motion_change(bool(self.reduced_motion_var.get()))
 
     def set_busy(self, busy: bool) -> None:
+        self._busy = busy
         state = "disabled" if busy else "normal"
         for widget in (*self.theme_radiobuttons, *self.strategy_radiobuttons):
             widget.configure(state=state)
@@ -214,13 +249,21 @@ class SettingsView(ttk.Frame):
         self.theme_var.set(settings.theme.value)
         self.strategy_var.set(settings.duplicate_strategy.value)
         self.reduced_motion_var.set(settings.reduced_motion)
+        self._has_last_folder = bool(settings.last_folder)
         self.last_folder_var.set(settings.last_folder or "(none)")
+        self.last_folder_hint_var.set(
+            "Restored as your starting Organize folder on next launch."
+            if self._has_last_folder
+            else "No folder saved yet."
+        )
+        self._update_theme_status()
 
     def show_feedback(self, message: str, *, kind: str = "info") -> None:
         self.banner.set_message(message, kind=kind)
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
+        self._update_theme_status()
         self.header.apply_palette(palette)
         self.banner.apply_palette(palette)
         self._appearance_card.apply_palette(palette)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -1619,6 +1620,107 @@ def format_directory_diagnostics(result: DuplicateScanResult) -> str:
     return "\n".join(lines)
 
 
+def resolve_history_destination_folder(record: OperationRecord) -> str | None:
+    """Return a single unambiguous destination directory for ``record``, or ``None``.
+
+    - For duplicate quarantine records, returns ``record.quarantine_root``.
+    - For organization records, returns the shared parent folder only when all
+      recorded moves targeted the exact same directory.
+    """
+    if record.operation_type == "duplicate_quarantine":
+        if record.quarantine_root and record.quarantine_root.strip():
+            return record.quarantine_root
+        return None
+    if not record.moves:
+        return None
+    parents = {str(Path(move.destination).parent) for move in record.moves if move.destination}
+    if len(parents) == 1:
+        return next(iter(parents))
+    return None
+
+
+def format_history_selection_summary(
+    record: OperationRecord,
+    *,
+    platform_undo_supported: bool,
+    recovery_blocked: bool = False,
+) -> str:
+    """Format a compact, honest summary for the selected History row (in-memory only)."""
+    op_label = (
+        "Duplicate Quarantine"
+        if record.operation_type == "duplicate_quarantine"
+        else "Folder Organization"
+    )
+    total_moves = len(record.moves)
+    undone_count = sum(1 for move in record.moves if move.undone)
+    pending_count = total_moves - undone_count
+    status_label = record.status.value.capitalize()
+
+    if recovery_blocked:
+        undo_note = "Undo paused (recovery journal requires attention)"
+    elif not platform_undo_supported:
+        undo_note = "Undo unavailable on this platform"
+    elif record.undo_status is UndoStatus.UNDONE:
+        undo_note = "Already undone"
+    elif not record.can_undo or pending_count == 0:
+        undo_note = f"Undo ineligible ({record.undo_status.value.replace('_', ' ')})"
+    else:
+        undo_note = f"Undo available ({pending_count} file(s) remaining)"
+
+    parts = [
+        f"{op_label}  •  {format_timestamp(record.timestamp)}  •  {status_label}",
+        f"{total_moves} moved ({undone_count} undone)  •  {undo_note}",
+    ]
+    if record.operation_type == "duplicate_quarantine":
+        dest_note = (
+            f"Quarantine: {record.quarantine_root}"
+            if record.quarantine_root
+            else "Quarantine folder not recorded"
+        )
+    elif resolve_history_destination_folder(record) is not None:
+        dest_note = f"Destination: {resolve_history_destination_folder(record)}"
+    elif total_moves > 0:
+        dest_note = "Destination: Multiple category subfolders inside source folder"
+    else:
+        dest_note = "Destination: None recorded"
+
+    extra = record.failed_message or next(
+        (move.undo_reason for move in record.moves if move.undo_reason), None
+    )
+    if extra:
+        return f"{parts[0]}\n{parts[1]}  •  {dest_note}\nNote: {extra}"
+    return f"{parts[0]}\n{parts[1]}  •  {dest_note}"
+
+
+def format_error_recovery_hint(op_name: str, error: BaseException) -> str:
+    """Return a concise, safe plain-English recovery step for common filesystem failures."""
+    if isinstance(error, PermissionError):
+        return (
+            "Next step: Close any app that has the file open and verify folder permissions, "
+            "then retry."
+        )
+    if isinstance(error, FileExistsError):
+        return (
+            "Next step: Click Refresh to rebuild the preview and resolve the name collision "
+            "without overwriting existing files."
+        )
+    if isinstance(error, FileNotFoundError):
+        return (
+            "Next step: Confirm the folder or file still exists (it may have been moved, "
+            "renamed, or disconnected) and select it again."
+        )
+    if isinstance(error, (IsADirectoryError, NotADirectoryError)):
+        return "Next step: Click Refresh and verify the selected path is a regular folder."
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return "Next step: Free disk space on the target drive and retry the operation."
+    if op_name in ("Organize", "Undo", "Quarantine"):
+        return (
+            "Next step: Review History and Logs (via About) before retrying. "
+            "Never delete recovery journal files."
+        )
+    return ""
+
+
 __all__ = [
     "CustomRuleRowView",
     "DuplicateRowView",
@@ -1640,8 +1742,10 @@ __all__ = [
     "format_directory_diagnostics",
     "format_duplicate_group_details",
     "format_duplicates_status_meta",
+    "format_error_recovery_hint",
     "format_history_row",
     "format_history_rows",
+    "format_history_selection_summary",
     "format_operation_details",
     "format_percentage",
     "format_plan_entry_details",
@@ -1657,4 +1761,5 @@ __all__ = [
     "format_undo_result",
     "history_record_matches_filter",
     "preview_entry_matches_filter",
+    "resolve_history_destination_folder",
 ]

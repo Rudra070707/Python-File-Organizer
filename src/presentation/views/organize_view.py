@@ -18,7 +18,15 @@ if __package__ and __package__.count(".") >= 2:
         format_plan_rows,
         format_plan_summary,
     )
-    from ..widgets import CardFrame, CollapsibleSection, StatCard, StatusBanner, StepBar, ViewHeader
+    from ..widgets import (
+        CardFrame,
+        CollapsibleSection,
+        EmptyState,
+        StatCard,
+        StatusBanner,
+        StepBar,
+        ViewHeader,
+    )
 else:
     from core.models import DuplicateStrategy, OrganizationPlan, PlanEntry
     from presentation.dialogs import DetailDialog
@@ -34,6 +42,7 @@ else:
     from presentation.widgets import (
         CardFrame,
         CollapsibleSection,
+        EmptyState,
         StatCard,
         StatusBanner,
         StepBar,
@@ -82,12 +91,16 @@ class OrganizeView(ttk.Frame):
         on_organize: Callable[[], None],
         on_cancel: Callable[[], None],
         on_strategy_change: Callable[[DuplicateStrategy], None],
+        on_open_folder: Callable[[], None] | None = None,
         on_export_csv: Callable[[], None] | None = None,
         on_export_json: Callable[[], None] | None = None,
         on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
+        self._on_browse = on_browse
+        self._on_refresh = on_refresh
+        self._on_open_folder_cb = on_open_folder
         self._on_strategy_change = on_strategy_change
         self._current_plan: OrganizationPlan | None = None
         self._cached_rows: tuple[tuple[str, PlanRowView, PlanEntry], ...] = ()
@@ -97,6 +110,7 @@ class OrganizeView(ttk.Frame):
         self._sort_column: str | None = None
         self._sort_descending: bool = False
         self._busy = False
+        self._empty_state_kind: str | None = None
         self._suspend_query = False
 
         # Header with contextual help (?) button
@@ -132,7 +146,17 @@ class OrganizeView(ttk.Frame):
         self.browse_button = ttk.Button(
             folder_row, text="Browse...", command=on_browse, style="CompactAccent.TButton"
         )
-        self.browse_button.pack(side="left")
+        self.browse_button.pack(side="left", padx=(0, 5))
+
+        self.open_folder_button = ttk.Button(
+            folder_row,
+            text="Open Folder",
+            command=on_open_folder or (lambda: None),
+            style="Compact.TButton",
+            state="normal" if (initial_folder and on_open_folder is not None) else "disabled",
+        )
+        self.open_folder_button.pack(side="left")
+        self._has_open_folder_cb = on_open_folder is not None
 
         actions_row = ttk.Frame(self._folder_card.body, style="Surface.TFrame")
         actions_row.pack(fill="x", pady=(6, 0))
@@ -205,6 +229,11 @@ class OrganizeView(ttk.Frame):
             palette_provider=lambda: self._palette,
         )
         Tooltip(
+            self.open_folder_button,
+            "Open the selected folder in File Explorer (verified directory only).",
+            palette_provider=lambda: self._palette,
+        )
+        self._organize_tooltip = Tooltip(
             self.organize_button,
             "Move ready files safely using no-clobber atomic operations.",
             palette_provider=lambda: self._palette,
@@ -368,12 +397,99 @@ class OrganizeView(ttk.Frame):
         self._table_card.body.rowconfigure(0, weight=1)
         self._table_card.body.columnconfigure(0, weight=1)
 
+        self.empty_state = EmptyState(
+            self._table_card.body,
+            palette,
+            icon_name="folder",
+            title="No folder selected",
+            description=(
+                "Choose a folder to preview how loose top-level files will be organized. "
+                "Nothing moves until you click Organize."
+            ),
+            cta_text="Browse...",
+            on_cta=on_browse,
+        )
+
         self.tree.bind("<<TreeviewSelect>>", self._on_selection_changed)
         self.tree.bind("<Double-1>", lambda _e: self.open_selected_details())
         self.tree.bind("<Return>", lambda _e: self.open_selected_details())
 
         self._configure_tree_tags(palette)
         self.update_controls(busy=False, has_folder=bool(initial_folder), has_actionable=False)
+
+    @property
+    def empty_state_kind(self) -> str | None:
+        return self._empty_state_kind
+
+    def _sync_empty_state(self) -> None:
+        if self._busy:
+            self._empty_state_kind = "loading"
+            self.empty_state.configure_state(
+                icon_name="folder",
+                title="Working...",
+                description="Processing folder contents. Preview will update when finished.",
+                cta_text=None,
+                on_cta=None,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        if not self.folder_var.get():
+            self._empty_state_kind = "no_folder"
+            self.empty_state.configure_state(
+                icon_name="folder",
+                title="No folder selected",
+                description=(
+                    "Choose a folder to preview how loose top-level files will be organized. "
+                    "Nothing moves until you click Organize."
+                ),
+                cta_text="Browse...",
+                on_cta=self._on_browse,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        if self._cached_rows and not self._visible_items:
+            self._empty_state_kind = "filtered_empty"
+            self.empty_state.configure_state(
+                icon_name="search",
+                title="No matching files",
+                description=(
+                    f"All {len(self._cached_rows)} file(s) are hidden by your active search "
+                    "or filters."
+                ),
+                cta_text="Clear Filters",
+                on_cta=self.clear_filters,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        if self._current_plan is not None and not self._cached_rows:
+            self._empty_state_kind = "no_files"
+            cta_text = "Open Folder" if self._on_open_folder_cb is not None else "Refresh"
+            cta_cb = self._on_open_folder_cb or self._on_refresh
+            self.empty_state.configure_state(
+                icon_name="check",
+                title="No eligible files to organize",
+                description=(
+                    "This folder has no loose top-level regular files to organize. "
+                    "Existing subfolders are left untouched."
+                ),
+                cta_text=cta_text,
+                on_cta=cta_cb,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        if self._current_plan is None and not self._cached_rows:
+            self._empty_state_kind = "no_preview"
+            self.empty_state.configure_state(
+                icon_name="folder",
+                title="Preview not loaded",
+                description="Click Refresh to scan this folder and inspect planned file moves.",
+                cta_text="Refresh",
+                on_cta=self._on_refresh,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        self._empty_state_kind = None
+        self.empty_state.grid_remove()
 
     @property
     def visible_count(self) -> int:
@@ -468,11 +584,47 @@ class OrganizeView(ttk.Frame):
     def set_strategy(self, strategy: DuplicateStrategy) -> None:
         self.strategy_var.set(strategy.value)
 
+    def active_filter_count(self) -> int:
+        count = 0
+        if self.search_var.get().strip():
+            count += 1
+        if self.filter_var.get() != _PREVIEW_FILTERS[0][1]:
+            count += 1
+        raw_cat = self.category_filter_var.get()
+        if raw_cat and raw_cat != "All":
+            count += 1
+        return count
+
+    def _update_filter_section_title(self) -> None:
+        active = self.active_filter_count()
+        title = (
+            f"Search, Filter & Export Preview ({active} active)"
+            if active > 0
+            else "Search, Filter & Export Preview"
+        )
+        self._filter_section.set_title(title)
+
     def _sync_export_buttons(self) -> None:
         can_export = not self._busy and len(self._visible_items) > 0
         state = "normal" if can_export else "disabled"
         self.export_csv_button.configure(state=state)
         self.export_json_button.configure(state=state)
+
+    def show_banner(
+        self,
+        message: str,
+        *,
+        kind: str = "info",
+        action_text: str | None = None,
+        on_action: Callable[[], None] | None = None,
+    ) -> None:
+        """Display a status, progress, or completion message with optional inline action."""
+        self.banner.set_message(
+            message,
+            kind=kind,
+            action_text=action_text,
+            on_action=on_action,
+        )
 
     def _populate_tree(self) -> None:
         previous = self.tree.selection()[0] if self.tree.selection() else None
@@ -536,8 +688,10 @@ class OrganizeView(ttk.Frame):
 
         if previous and self.tree.exists(previous):
             self.tree.selection_set(previous)
+        self._update_filter_section_title()
         self._sync_export_buttons()
         self._on_selection_changed()
+        self._sync_empty_state()
 
     def _on_selection_changed(self, _event: tk.Event | None = None) -> None:
         sel = self.tree.selection()
@@ -638,8 +792,10 @@ class OrganizeView(ttk.Frame):
         self.count_var.set("Showing 0 of 0 files")
         self.step_bar.set_step(0 if not self.folder_var.get() else 1)
         self.banner.set_message(message, kind=kind)
+        self._update_filter_section_title()
         self._sync_export_buttons()
         self._on_selection_changed()
+        self._sync_empty_state()
 
     def update_controls(
         self,
@@ -652,6 +808,9 @@ class OrganizeView(ttk.Frame):
         self._busy = busy
         normal_if_idle = "disabled" if busy else "normal"
         self.browse_button.configure(state=normal_if_idle)
+        self.open_folder_button.configure(
+            state="normal" if (not busy and has_folder and self._has_open_folder_cb) else "disabled"
+        )
         self.strategy_combo.configure(state="disabled" if busy else "readonly")
         self.filter_combo.configure(state="disabled" if busy else "readonly")
         self.category_combo.configure(state="disabled" if busy else "readonly")
@@ -663,7 +822,22 @@ class OrganizeView(ttk.Frame):
             state="normal" if (not busy and has_folder and has_actionable) else "disabled"
         )
         self.cancel_button.configure(state="normal" if (busy and cancellable) else "disabled")
+        if busy:
+            self._organize_tooltip.set_text(
+                "An operation is currently running. Wait or click Cancel."
+            )
+        elif not has_folder:
+            self._organize_tooltip.set_text("Select a folder first using Browse...")
+        elif not has_actionable:
+            self._organize_tooltip.set_text(
+                "No files are currently ready to move. Check preview or Refresh."
+            )
+        else:
+            self._organize_tooltip.set_text(
+                "Move ready files safely using no-clobber atomic operations."
+            )
         self._sync_export_buttons()
+        self._sync_empty_state()
 
     def set_workflow_step(self, index: int) -> None:
         """Advance the 5-step visual workflow indicator (0..4)."""
@@ -682,6 +856,7 @@ class OrganizeView(ttk.Frame):
         self.stat_renamed.apply_palette(palette)
         self.stat_skipped.apply_palette(palette)
         self.banner.apply_palette(palette)
+        self.empty_state.apply_palette(palette)
         self._configure_tree_tags(palette)
 
 

@@ -363,6 +363,8 @@ class DashboardView(ttk.Frame):
                 cursor="hand2",
                 highlightthickness=1,
                 highlightbackground=palette.border,
+                highlightcolor=palette.accent,
+                takefocus=True,
             )
             tile.pack(fill="x", pady=(0 if idx == 0 else 6, 0))
             ic = tk.Canvas(
@@ -391,6 +393,18 @@ class DashboardView(ttk.Frame):
             d_lbl.pack(fill="x")
             for w in (tile, ic, tx, t_lbl, d_lbl):
                 w.bind("<Button-1>", lambda _e, tgt=target: self._on_navigate(tgt), add="+")
+            tile.bind("<Return>", lambda _e, tgt=target: self._on_navigate(tgt), add="+")
+            tile.bind("<space>", lambda _e, tgt=target: self._on_navigate(tgt), add="+")
+            tile.bind(
+                "<FocusIn>",
+                lambda _e, fr=tile: fr.configure(highlightbackground=self._palette.accent),
+                add="+",
+            )
+            tile.bind(
+                "<FocusOut>",
+                lambda _e, fr=tile: fr.configure(highlightbackground=self._palette.border),
+                add="+",
+            )
             self._feature_tiles.append((tile, ic, tx, t_lbl, d_lbl, icon))
 
         self.apply_palette(palette)
@@ -457,6 +471,8 @@ class DashboardView(ttk.Frame):
                 cursor="hand2",
                 highlightthickness=1,
                 highlightbackground=p.success if is_done else p.border,
+                highlightcolor=p.accent,
+                takefocus=True,
             )
             chip.grid(row=0, column=col, sticky="ew", padx=(0 if col == 0 else 6, 0))
             mark = "\u2713" if is_done else str(col + 1)
@@ -473,6 +489,19 @@ class DashboardView(ttk.Frame):
             lbl.pack(fill="x")
             for w in (chip, lbl):
                 w.bind("<Button-1>", lambda _e, tgt=target: self._on_navigate(tgt), add="+")
+            chip.bind("<Return>", lambda _e, tgt=target: self._on_navigate(tgt), add="+")
+            chip.bind("<space>", lambda _e, tgt=target: self._on_navigate(tgt), add="+")
+            chip.bind(
+                "<FocusIn>",
+                lambda _e, fr=chip: fr.configure(highlightbackground=self._palette.accent),
+                add="+",
+            )
+            idle_border = p.success if is_done else p.border
+            chip.bind(
+                "<FocusOut>",
+                lambda _e, fr=chip, b=idle_border: fr.configure(highlightbackground=b),
+                add="+",
+            )
 
     def _render_recent_activity(self, items: Sequence[RecentActivityItem]) -> None:
         for child in self._recent_body.winfo_children():
@@ -517,6 +546,10 @@ class DashboardView(ttk.Frame):
                 padx=10,
                 pady=8,
                 cursor="hand2",
+                highlightthickness=1,
+                highlightbackground=p.surface_alt if idx % 2 == 0 else p.surface,
+                highlightcolor=p.accent,
+                takefocus=True,
             )
             row.pack(fill="x", pady=(0 if idx == 0 else 4, 0))
             top = tk.Frame(row, bg=row.cget("bg"))
@@ -551,6 +584,19 @@ class DashboardView(ttk.Frame):
             meta_lbl.pack(fill="x", pady=(2, 0))
             for w in (row, top, title_lbl, badge, meta_lbl):
                 w.bind("<Button-1>", lambda _e: self._on_navigate("history"), add="+")
+            row.bind("<Return>", lambda _e: self._on_navigate("history"), add="+")
+            row.bind("<space>", lambda _e: self._on_navigate("history"), add="+")
+            idle_row_bg = row.cget("bg")
+            row.bind(
+                "<FocusIn>",
+                lambda _e, fr=row: fr.configure(highlightbackground=self._palette.accent),
+                add="+",
+            )
+            row.bind(
+                "<FocusOut>",
+                lambda _e, fr=row, bg=idle_row_bg: fr.configure(highlightbackground=bg),
+                add="+",
+            )
 
     def _update_recommendation(self, stats: DashboardStats) -> None:
         if stats.operations_count == 0:
@@ -587,12 +633,15 @@ class DashboardView(ttk.Frame):
                 f"{stats.duplicates_identified:,}", hint="Latest session scan"
             )
         if stats.reclaimable_bytes is not None:
+            self.kpi_space._label_var.set("Space reclaimable")
             self.kpi_space.set_value(format_bytes(stats.reclaimable_bytes), hint="From latest scan")
         elif stats.quarantined_bytes > 0 and not stats.recovery_blocked:
+            self.kpi_space._label_var.set("Quarantined (logical)")
             self.kpi_space.set_value(
                 format_bytes(stats.quarantined_bytes), hint="Moved to quarantine"
             )
         else:
+            self.kpi_space._label_var.set("Space reclaimable")
             self.kpi_space.set_value("\u2014", hint="Measured after scan")
         if stats.recovery_blocked:
             self.kpi_organized.set_value("\u2014", hint="Recovery attention needed")
@@ -642,7 +691,11 @@ class DashboardView(ttk.Frame):
         self._explore_card.apply_palette(palette)
 
         for tile, ic, tx, t_lbl, d_lbl, icon_name in self._feature_tiles:
-            tile.configure(bg=palette.surface_alt, highlightbackground=palette.border)
+            tile.configure(
+                bg=palette.surface_alt,
+                highlightbackground=palette.border,
+                highlightcolor=palette.accent,
+            )
             tx.configure(bg=palette.surface_alt)
             t_lbl.configure(bg=palette.surface_alt, fg=palette.text)
             d_lbl.configure(bg=palette.surface_alt, fg=palette.text_muted)

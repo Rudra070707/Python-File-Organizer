@@ -247,11 +247,13 @@ class AnalyticsView(ttk.Frame):
         on_cancel: Callable[[], None],
         on_export_csv: Callable[[], None] | None = None,
         on_export_json: Callable[[], None] | None = None,
+        on_open_folder: Callable[[], None] | None = None,
         on_context_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master, style="TFrame")
         self._palette = palette
         self._on_context_help = on_context_help
+        self._on_open_folder = on_open_folder
         self._result: AnalyticsResult | None = None
         self._busy = False
         self._cancellable = False
@@ -306,7 +308,15 @@ class AnalyticsView(ttk.Frame):
         self.browse_button = ttk.Button(
             row1, text="Browse...", style="Compact.TButton", command=on_browse
         )
-        self.browse_button.pack(side="left")
+        self.browse_button.pack(side="left", padx=(0, 5))
+        self.open_folder_button = ttk.Button(
+            row1,
+            text="Open Folder",
+            style="Compact.TButton",
+            command=self._on_open_folder or (lambda: None),
+            state="normal" if (initial_folder and self._on_open_folder is not None) else "disabled",
+        )
+        self.open_folder_button.pack(side="left")
 
         row2 = ttk.Frame(self._folder_card.body, style="Surface.TFrame")
         row2.pack(fill="x", pady=(6, 0))
@@ -739,6 +749,11 @@ class AnalyticsView(ttk.Frame):
         self._cancellable = cancellable
         has_result = self._result is not None
         self.browse_button.configure(state="disabled" if busy else "normal")
+        self.open_folder_button.configure(
+            state="normal"
+            if (has_folder and not busy and self._on_open_folder is not None)
+            else "disabled"
+        )
         self.analyze_button.configure(state="normal" if (has_folder and not busy) else "disabled")
         self.cancel_button.configure(state="normal" if (busy and cancellable) else "disabled")
         self.export_csv_button.configure(

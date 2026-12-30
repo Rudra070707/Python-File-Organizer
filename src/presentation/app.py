@@ -6,6 +6,7 @@ import contextlib
 import logging
 import os
 import queue
+import stat
 import threading
 import tkinter as tk
 from dataclasses import dataclass
@@ -13,6 +14,10 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 if __package__ and "." in __package__:
+    from ..brand import (
+        LOG_FILE_NAME,
+        PRODUCT_NAME,
+    )
     from ..core import planner as _planner
     from ..core import safe_fs
     from ..core.analytics import AnalyticsResult
@@ -34,6 +39,7 @@ if __package__ and "." in __package__:
         profile_name_key,
     )
     from ..core.quarantine import (
+        QUARANTINE_DIR_NAME,
         QUARANTINE_OPERATION_TYPE,
         QuarantineError,
         QuarantineExecutionError,
@@ -83,6 +89,10 @@ if __package__ and "." in __package__:
     from ..services.settings_service import AppSettings, SettingsService, ThemePreference
     from ..version import __version__
 else:
+    from brand import (
+        LOG_FILE_NAME,
+        PRODUCT_NAME,
+    )
     from core import planner as _planner
     from core import safe_fs
     from core.analytics import AnalyticsResult
@@ -104,6 +114,7 @@ else:
         profile_name_key,
     )
     from core.quarantine import (
+        QUARANTINE_DIR_NAME,
         QUARANTINE_OPERATION_TYPE,
         QuarantineError,
         QuarantineExecutionError,
@@ -184,10 +195,12 @@ from .theme import (
 )
 from .viewmodels import (
     StartupRecoveryState,
+    format_error_recovery_hint,
     format_operation_details,
     format_progress_text,
     format_rule_test_trace,
     format_undo_result,
+    resolve_history_destination_folder,
 )
 from .views import (
     AnalyticsView,
@@ -441,11 +454,12 @@ class FileOrganizerV2App:
         self._poll_job: str | None = None
         self._closing = False
         self._pending_history_refresh = False
+        self._post_organize_banner: str | None = None
         self._history_cache: dict[str, OperationRecord] = {}
 
         self._configure_window()
         self._style = apply_ttk_theme(self.root, self.palette)
-        self._app_icon = create_app_icon(self.root, self.palette.accent)
+        self._app_icon = create_app_icon(self.root, self.palette.tree_select_bg)
         if self._app_icon is not None:
             with contextlib.suppress(tk.TclError):
                 self.root.iconphoto(True, self._app_icon)
@@ -471,7 +485,7 @@ class FileOrganizerV2App:
         self.duplicates_folders = [value] if value else []
 
     def _configure_window(self) -> None:
-        self.root.title(f"File Organizer v{__version__}")
+        self.root.title(f"{PRODUCT_NAME} v{__version__}")
         self.root.geometry(f"{self.WINDOW_WIDTH}x{self.WINDOW_HEIGHT}")
         self.root.minsize(self.MIN_WIDTH, self.MIN_HEIGHT)
 
@@ -507,7 +521,7 @@ class FileOrganizerV2App:
         brand_text = tk.Frame(brand_frame, bg=self.palette.sidebar_bg)
         brand_text.pack(side="left", fill="x")
         self._brand_text = brand_text
-        ttk.Label(brand_text, text="File Organizer", style="SidebarBrand.TLabel").pack(anchor="w")
+        ttk.Label(brand_text, text=PRODUCT_NAME, style="SidebarBrand.TLabel").pack(anchor="w")
         ttk.Label(brand_text, text=f"v{__version__}", style="SidebarVersion.TLabel").pack(
             anchor="w"
         )
@@ -670,6 +684,7 @@ class FileOrganizerV2App:
             on_organize=self.run_organize,
             on_cancel=self.cancel_active_operation,
             on_strategy_change=self.set_duplicate_strategy,
+            on_open_folder=self.open_selected_folder,
             on_export_csv=lambda: self.export_preview("csv"),
             on_export_json=lambda: self.export_preview("json"),
             on_context_help=lambda: self.open_context_help("organize"),
@@ -683,6 +698,7 @@ class FileOrganizerV2App:
             on_cancel=self.cancel_active_operation,
             on_export_csv=lambda: self.export_analytics("csv"),
             on_export_json=lambda: self.export_analytics("json"),
+            on_open_folder=self.open_analytics_folder,
             on_context_help=lambda: self.open_context_help("analytics"),
         )
         self.analytics_view.set_animation_manager(self.animation)
@@ -712,6 +728,8 @@ class FileOrganizerV2App:
             on_refresh=self.refresh_history,
             on_details=self.show_operation_details,
             on_undo=self.run_undo,
+            on_open_source=self.open_history_source_folder,
+            on_open_destination=self.open_history_destination_folder,
             on_export_csv=lambda: self.export_history("csv"),
             on_export_json=lambda: self.export_history("json"),
             on_context_help=lambda: self.open_context_help("history"),
@@ -763,6 +781,7 @@ class FileOrganizerV2App:
             on_reset_onboarding=self.reset_onboarding_checklist,
             on_open_about=self.open_about,
             on_open_data_folder=self.open_data_folder,
+            on_open_shortcuts=lambda: self.open_help_article("gs-shortcuts"),
             on_context_help=lambda: self.open_context_help("settings"),
         )
 
@@ -803,7 +822,12 @@ class FileOrganizerV2App:
         self._brand_logo.delete("all")
         self._brand_logo.create_oval(1, 1, 31, 31, fill=palette.accent, outline="")
         draw_vector_icon(
-            self._brand_inner_icon, "folder", "#FFFFFF", size=16, stroke=1.6, bg=palette.accent
+            self._brand_inner_icon,
+            "folder",
+            palette.accent_text,
+            size=16,
+            stroke=1.6,
+            bg=palette.accent,
         )
         self._brand_logo.create_window(16, 16, window=self._brand_inner_icon, anchor="center")
 
@@ -1010,49 +1034,95 @@ class FileOrganizerV2App:
 
         show_onboarding(self.root, self.palette, on_finish=_finish)
 
-    def open_data_folder(self) -> None:
-        data_dir = self.settings_service.path.parent.parent
-        if not data_dir.is_dir():
-            show_info(
+    def _open_verified_directory(
+        self,
+        target: Path,
+        *,
+        title: str,
+        missing_message: str,
+        non_windows_message: str,
+        check_parent: bool = False,
+    ) -> None:
+        """Open a directory in File Explorer only after rejecting links/junctions.
+
+        Note: ``os.startfile`` accepts a path string rather than a directory handle,
+        so pre-flight ``lstat`` / reparse checks narrow (without eliminating at the
+        OS kernel level) the TOCTOU window between validation and Explorer launch.
+        """
+        raw = str(target)
+        if not raw.strip() or "\x00" in raw:
+            show_error(self.root, f"Open {title} Error", f"Invalid {title.lower()} path.")
+            return
+        try:
+            if check_parent and safe_fs._is_link_or_junction(target.parent):
+                show_error(
+                    self.root,
+                    f"Open {title} Error",
+                    f"Refusing to open {title.lower()} inside a symbolic link or junction:\n{target}",
+                )
+                return
+            if safe_fs._is_link_or_junction(target):
+                show_error(
+                    self.root,
+                    f"Open {title} Error",
+                    f"Refusing to open symbolic link or junction:\n{target}",
+                )
+                return
+            st = os.lstat(target)
+        except FileNotFoundError:
+            show_info(self.root, title, missing_message)
+            return
+        except OSError as error:
+            show_error(
                 self.root,
-                "Data Folder",
-                f"Application data folder has not been created yet:\n{data_dir}",
+                f"Open {title} Error",
+                f"Could not inspect {title.lower()}:\n{error}",
             )
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            show_error(
+                self.root,
+                f"Open {title} Error",
+                f"Expected a directory, but found a non-directory entry:\n{target}",
+            )
+            return
+        if not target.is_dir():
+            show_info(self.root, title, missing_message)
             return
         if hasattr(os, "startfile"):
             try:
-                os.startfile(str(data_dir))  # type: ignore[attr-defined]
+                os.startfile(raw)  # type: ignore[attr-defined]
             except OSError as error:
-                show_error(self.root, "Open Folder Error", f"Could not open data folder:\n{error}")
+                show_error(
+                    self.root,
+                    f"Open {title} Error",
+                    f"Could not open {title.lower()} ({target}):\n{error}",
+                )
         else:
-            show_info(self.root, "Data Folder", f"Application data folder:\n{data_dir}")
+            show_info(self.root, title, non_windows_message)
+
+    def open_data_folder(self) -> None:
+        data_dir = self.settings_service.path.parent.parent
+        self._open_verified_directory(
+            data_dir,
+            title="Data Folder",
+            missing_message=f"Application data folder has not been created yet:\n{data_dir}",
+            non_windows_message=f"Application data folder:\n{data_dir}",
+        )
 
     def open_about(self) -> None:
         data_dir = self.settings_service.path.parent.parent
-        log_file = data_dir / "logs" / "file-organizer.log"
+        log_file = data_dir / "logs" / LOG_FILE_NAME
 
         def _open_logs() -> None:
             logs_dir = data_dir / "logs"
-            if not logs_dir.is_dir():
-                show_info(
-                    self.root,
-                    "Logs Folder",
-                    f"Logs folder is not available yet.\nExpected path:\n{logs_dir}",
-                )
-                return
-            if hasattr(os, "startfile"):
-                try:
-                    os.startfile(str(logs_dir))  # type: ignore[attr-defined]
-                except OSError as error:
-                    show_error(
-                        self.root,
-                        "Open Logs Folder Error",
-                        f"Could not open logs folder ({logs_dir}):\n{error}",
-                    )
-            else:
-                show_info(
-                    self.root, "Logs Folder", f"Logs folder:\n{logs_dir}\nLog file:\n{log_file}"
-                )
+            self._open_verified_directory(
+                logs_dir,
+                title="Logs Folder",
+                missing_message=(f"Logs folder is not available yet.\nExpected path:\n{logs_dir}"),
+                non_windows_message=f"Logs folder:\n{logs_dir}\nLog file:\n{log_file}",
+                check_parent=True,
+            )
 
         show_about(
             self.root,
@@ -1085,7 +1155,24 @@ class FileOrganizerV2App:
         if view_name not in self.views:
             return
         self.current_view_name = view_name
-        self.views[view_name].tkraise()
+        focused: tk.Misc | None = None
+        with contextlib.suppress(tk.TclError, KeyError):
+            focused = self.root.focus_get()
+        focused_hidden = False
+        for key, view in self.views.items():
+            if key == view_name:
+                view.grid()
+                view.tkraise()
+            else:
+                if focused is not None and not focused_hidden:
+                    focused_path = str(focused)
+                    view_path = str(view)
+                    if focused_path == view_path or focused_path.startswith(f"{view_path}."):
+                        focused_hidden = True
+                view.grid_remove()
+        if focused_hidden and view_name in self.nav_buttons:
+            with contextlib.suppress(tk.TclError):
+                self.nav_buttons[view_name].focus_set()
         for key, button in self.nav_buttons.items():
             button.set_active(key == view_name)
         if view_name == "history":
@@ -1699,21 +1786,20 @@ class FileOrganizerV2App:
         self._after_rules_changed(f"Added {added} temporary download exclusion rule(s).")
 
     def open_categories_dialog(self) -> None:
-        if self._active_op is not None or self.rules_blocked or self.rules_service is None:
+        rules_service = self.rules_service
+        if self._active_op is not None or self.rules_blocked or rules_service is None:
             return
 
         def on_add(cat_name: str) -> str | None:
-            assert self.rules_service is not None
             try:
-                self.rules_service.add_custom_category(cat_name)
+                rules_service.add_custom_category(cat_name)
                 return None
             except (StorageError, ValueError) as error:
                 return str(error)
 
         def on_remove(cat_name: str) -> str | None:
-            assert self.rules_service is not None
             try:
-                self.rules_service.remove_custom_category(cat_name)
+                rules_service.remove_custom_category(cat_name)
                 return None
             except (StorageError, ValueError, KeyError) as error:
                 return str(error)
@@ -1721,7 +1807,7 @@ class FileOrganizerV2App:
         dialog = CustomCategoriesDialog(
             self.root,
             self.palette,
-            custom_categories=self.rules_service.current.custom_categories,
+            custom_categories=rules_service.current.custom_categories,
             on_add=on_add,
             on_remove=on_remove,
         )
@@ -1771,9 +1857,26 @@ class FileOrganizerV2App:
             )
         self.refresh_preview()
 
-    def refresh_preview(self) -> None:
+    def open_selected_folder(self) -> None:
+        if not self.selected_folder:
+            show_info(
+                self.root,
+                "No Folder Selected",
+                "Select a folder first using Browse... before opening it.",
+            )
+            return
+        self._open_verified_directory(
+            Path(self.selected_folder),
+            title="Selected Folder",
+            missing_message=f"Selected folder is not accessible:\n{self.selected_folder}",
+            non_windows_message=f"Selected folder:\n{self.selected_folder}",
+        )
+
+    def refresh_preview(self, *, preserve_completion_banner: bool = False) -> None:
         if self._active_op is not None:
             return
+        if not preserve_completion_banner:
+            self._post_organize_banner = None
         if not self.selected_folder:
             self.current_plan = None
             self.organize_view.clear_plan()
@@ -1797,6 +1900,7 @@ class FileOrganizerV2App:
     def run_dry_run(self) -> None:
         if self._active_op is not None or not self.selected_folder:
             return
+        self._post_organize_banner = None
         folder = self.selected_folder
         strategy = self.settings.duplicate_strategy
         cancel_event = threading.Event()
@@ -1820,10 +1924,15 @@ class FileOrganizerV2App:
             show_info(self.root, "Nothing to Organize", "No files are eligible to move.")
             return
 
+        undo_available = self.platform_undo_supported and not self.recovery_state.is_blocked
         if not confirm_organize(
             self.root,
             file_count=actionable_count,
             strategy_label=plan.duplicate_strategy.value.capitalize(),
+            folder_name=Path(plan.root).name or str(plan.root),
+            renamed_count=plan.renamed_count,
+            skipped_count=plan.skipped_count,
+            undo_available=undo_available,
         ):
             return
 
@@ -1842,10 +1951,20 @@ class FileOrganizerV2App:
     def cancel_active_operation(self) -> None:
         if self._cancel_event is not None and self._active_op is not None:
             self._cancel_event.set()
-            self.status_var.set("Cancelling safely after current operation...")
+            cancel_msg = "Cancelling safely after current operation..."
+            self.status_var.set(cancel_msg)
+            self._update_active_op_banner(cancel_msg, kind="warning")
             self.organize_view.cancel_button.configure(state="disabled")
             self.analytics_view.cancel_button.configure(state="disabled")
             self.duplicates_view.cancel_button.configure(state="disabled")
+
+    def _update_active_op_banner(self, message: str, *, kind: str = "info") -> None:
+        if self._active_op in ("Preview", "Dry Run", "Organize"):
+            self.organize_view.show_banner(message, kind=kind)
+        elif self._active_op == "Analytics":
+            self.analytics_view.show_banner(message, kind=kind)
+        elif self._active_op in ("Duplicates", "Quarantine"):
+            self.duplicates_view.show_banner(message, kind=kind)
 
     # ================================================================
     # STORAGE ANALYTICS WORKFLOW (READ-ONLY)
@@ -1873,6 +1992,33 @@ class FileOrganizerV2App:
         self.analytics_view.set_folder(selected)
         self.analytics_view.show_empty_state(
             "Folder selected. Click Analyze to inspect top-level files (read-only)."
+        )
+
+    def open_analytics_folder(self) -> None:
+        if not self.analytics_folder:
+            show_info(
+                self.root,
+                "No Folder Selected",
+                "Select a folder first using Browse... before opening it.",
+            )
+            return
+        raw = self.analytics_folder
+        if not raw.strip() or "\x00" in raw:
+            show_error(self.root, "Open Analytics Folder Error", "Invalid analytics folder path.")
+            return
+        target = Path(raw)
+        if not target.is_absolute():
+            show_error(
+                self.root,
+                "Open Analytics Folder Error",
+                "Refusing to open a relative or ambiguous analytics folder path.",
+            )
+            return
+        self._open_verified_directory(
+            target,
+            title="Analytics Folder",
+            missing_message=f"Selected folder is not accessible:\n{raw}",
+            non_windows_message=f"Selected folder:\n{raw}",
         )
 
     def run_analytics(self) -> None:
@@ -2242,23 +2388,147 @@ class FileOrganizerV2App:
 
         self._start_worker("Quarantine", worker, cancel_event=cancel_event)
 
+    def _open_verified_quarantine_dir(self, q_dir: str, *, missing_message: str) -> None:
+        """Open a quarantine directory only after validating root, parent, and target."""
+        if not q_dir.strip() or "\x00" in q_dir:
+            show_error(
+                self.root,
+                "Open Quarantine Folder Error",
+                "Invalid quarantine folder path.",
+            )
+            return
+        q_path = Path(q_dir)
+        if not q_path.is_absolute() or q_path.name in ("", ".", "..") or ".." in q_path.parts:
+            show_error(
+                self.root,
+                "Open Quarantine Folder Error",
+                f"Refusing to open unexpected quarantine directory path:\n{q_path}",
+            )
+            return
+        q_parent = q_path.parent
+        q_root = q_parent.parent
+        if q_parent.name != QUARANTINE_DIR_NAME:
+            show_error(
+                self.root,
+                "Open Quarantine Folder Error",
+                f"Refusing to open unexpected quarantine directory structure:\n{q_path}",
+            )
+            return
+        if q_root != q_parent:
+            try:
+                if safe_fs._is_link_or_junction(q_root):
+                    show_error(
+                        self.root,
+                        "Open Quarantine Folder Error",
+                        f"Refusing to open quarantine folder under a symbolic link or junction:\n{q_root}",
+                    )
+                    return
+                root_st = os.lstat(q_root)
+            except FileNotFoundError:
+                show_info(self.root, "Quarantine Folder", missing_message)
+                return
+            except OSError as error:
+                show_error(
+                    self.root,
+                    "Open Quarantine Folder Error",
+                    f"Could not inspect quarantine root folder:\n{error}",
+                )
+                return
+            if not stat.S_ISDIR(root_st.st_mode):
+                show_error(
+                    self.root,
+                    "Open Quarantine Folder Error",
+                    f"Quarantine root is not a directory:\n{q_root}",
+                )
+                return
+        self._open_verified_directory(
+            q_path,
+            title="Quarantine Folder",
+            missing_message=missing_message,
+            non_windows_message=f"Quarantine folder:\n{q_dir}",
+            check_parent=True,
+        )
+
     def open_quarantine_folder(self) -> None:
-        """Open the most recent quarantine directory in the OS file explorer."""
+        """Open the most recent quarantine directory after validating all 3 tiers."""
         q_dir = self.duplicates_view.last_quarantine_dir
-        if not q_dir or not Path(q_dir).is_dir():
+        if not q_dir:
             show_info(
                 self.root,
                 "Quarantine Folder",
                 "No quarantine folder from this session is currently available.",
             )
             return
-        if hasattr(os, "startfile"):
-            try:
-                os.startfile(q_dir)  # type: ignore[attr-defined]
-            except OSError as error:
-                show_error(self.root, "Open Folder Error", f"Could not open folder:\n{error}")
-        else:
-            show_info(self.root, "Quarantine Folder", f"Quarantine folder:\n{q_dir}")
+        self._open_verified_quarantine_dir(
+            q_dir,
+            missing_message="No quarantine folder from this session is currently available.",
+        )
+
+    def open_history_source_folder(self, operation_id: str) -> None:
+        """Open the recorded source directory for a History entry after safety validation."""
+        record = self._history_cache.get(operation_id)
+        if record is None:
+            show_warning(self.root, "Folder Unavailable", "Operation record was not found.")
+            return
+        raw = record.root_folder
+        if not raw.strip() or "\x00" in raw:
+            show_error(self.root, "Open Source Folder Error", "Invalid source folder path.")
+            return
+        target = Path(raw)
+        if not target.is_absolute():
+            show_error(
+                self.root,
+                "Open Source Folder Error",
+                "Refusing to open a relative or ambiguous source folder path.",
+            )
+            return
+        self._open_verified_directory(
+            target,
+            title="Source Folder",
+            missing_message=f"Recorded source folder is no longer accessible:\n{raw}",
+            non_windows_message=f"Source folder:\n{raw}",
+        )
+
+    def open_history_destination_folder(self, operation_id: str) -> None:
+        """Open the verified quarantine or shared destination folder for a History entry."""
+        record = self._history_cache.get(operation_id)
+        if record is None:
+            show_warning(self.root, "Folder Unavailable", "Operation record was not found.")
+            return
+        dest = resolve_history_destination_folder(record)
+        if dest is None:
+            show_info(
+                self.root,
+                "Destination Folder",
+                "This operation does not have a single unambiguous destination folder.",
+            )
+            return
+        if record.operation_type == QUARANTINE_OPERATION_TYPE:
+            self._open_verified_quarantine_dir(
+                dest,
+                missing_message=f"Recorded quarantine folder is no longer accessible:\n{dest}",
+            )
+            return
+        if not dest.strip() or "\x00" in dest:
+            show_error(
+                self.root, "Open Destination Folder Error", "Invalid destination folder path."
+            )
+            return
+        target = Path(dest)
+        if not target.is_absolute():
+            show_error(
+                self.root,
+                "Open Destination Folder Error",
+                "Refusing to open a relative or ambiguous destination folder path.",
+            )
+            return
+        self._open_verified_directory(
+            target,
+            title="Destination Folder",
+            missing_message=f"Recorded destination folder is no longer accessible:\n{dest}",
+            non_windows_message=f"Destination folder:\n{dest}",
+            check_parent=True,
+        )
 
     def _choose_export_path(
         self,
@@ -2491,7 +2761,15 @@ class FileOrganizerV2App:
             return
 
         pending_count = sum(1 for move in record.moves if not move.undone)
-        if not confirm_undo(self.root, move_count=pending_count):
+        already_undone_count = sum(1 for move in record.moves if move.undone)
+        if not confirm_undo(
+            self.root,
+            move_count=pending_count,
+            operation_id=record.operation_id,
+            operation_type=record.operation_type,
+            folder_name=Path(record.root_folder).name or record.root_folder,
+            already_undone_count=already_undone_count,
+        ):
             return
 
         def worker() -> UndoResult:
@@ -2617,6 +2895,8 @@ class FileOrganizerV2App:
     def _apply_progress(self, event: ProgressEvent) -> None:
         message, pct = format_progress_text(event)
         self.status_var.set(message)
+        if not (self._active_op == "Preview" and self._post_organize_banner is not None):
+            self._update_active_op_banner(message, kind="info")
         if pct is None:
             if str(self.progress_bar["mode"]) != "indeterminate":
                 self.progress_bar.configure(mode="indeterminate")
@@ -2641,8 +2921,28 @@ class FileOrganizerV2App:
         if op_name == "Preview" and isinstance(result, OrganizationPlan):
             self.current_plan = result
             self.organize_view.show_plan(result, dry_run=False)
-            self._mark_onboarding_step("preview_or_dry_run")
-            self.status_var.set(f"Preview ready: {len(result.actionable_entries)} file(s) to move.")
+            if self._post_organize_banner is not None:
+                banner_msg = self._post_organize_banner
+                self._post_organize_banner = None
+                remaining = len(result.actionable_entries)
+                suffix = (
+                    f" ({remaining} file(s) remain eligible.)"
+                    if remaining > 0
+                    else " (Folder is up to date.)"
+                )
+                self.organize_view.set_workflow_step(4)
+                self.organize_view.show_banner(
+                    f"{banner_msg}{suffix}",
+                    kind="success",
+                    action_text="View in History",
+                    on_action=lambda: self.show_view("history"),
+                )
+                self.status_var.set(banner_msg)
+            else:
+                self._mark_onboarding_step("preview_or_dry_run")
+                self.status_var.set(
+                    f"Preview ready: {len(result.actionable_entries)} file(s) to move."
+                )
             self._sync_controls()
             return
 
@@ -2700,9 +3000,12 @@ class FileOrganizerV2App:
             self.duplicates_view.set_last_quarantine_dir(result.quarantine_dir)
             self.duplicates_view.mark_result_stale()
             self.duplicates_view.show_banner(
-                f"Quarantined {len(result.quarantined_files)} file(s). "
-                "Re-scan to refresh duplicates, or restore anytime via History → Undo.",
+                f"Moved {len(result.quarantined_files)} file(s) to reversible quarantine "
+                "(NOT deleted). Re-scan to refresh duplicates, or restore anytime via "
+                "History → Undo.",
                 kind="success",
+                action_text="View in History",
+                on_action=lambda: self.show_view("history"),
             )
             self.status_var.set(f"Quarantined {len(result.quarantined_files)} duplicate file(s).")
             show_info(self.root, "Quarantine Complete", result.message)
@@ -2739,23 +3042,28 @@ class FileOrganizerV2App:
             self.current_plan = None
             self.organize_view.set_workflow_step(4)
             self._mark_onboarding_step("first_action")
-            self.status_var.set(f"Organized {moved_count} file(s).")
             undo_note = (
-                "Undo available in History."
+                "Undo available in History → Undo."
                 if (self.platform_undo_supported and not self.recovery_state.is_blocked)
                 else "Recorded in History."
             )
-            self.toast.show(
-                f"Organized {moved_count} file(s) — {undo_note}",
+            summary = f"Organized {moved_count} file(s) — {undo_note}"
+            self._post_organize_banner = summary
+            self.organize_view.show_banner(
+                summary,
                 kind="success",
+                action_text="View in History",
+                on_action=lambda: self.show_view("history"),
             )
+            self.status_var.set(f"Organized {moved_count} file(s).")
+            self.toast.show(summary, kind="success")
             show_info(
                 self.root,
                 "Organization Complete",
-                f"Successfully moved {moved_count} file(s).",
+                f"Successfully moved {moved_count} file(s).\n\n{undo_note}",
             )
             self.refresh_history()
-            self.refresh_preview()
+            self.refresh_preview(preserve_completion_banner=True)
             return
 
         if op_name == "Undo" and isinstance(result, UndoResult):
@@ -2788,6 +3096,8 @@ class FileOrganizerV2App:
             folder=redact_path(self.selected_folder),
         )
 
+        if op_name == "Preview":
+            self._post_organize_banner = None
         if isinstance(error, OperationCancelledError):
             if op_name == "Analytics":
                 self._active_analytics_generation = None
@@ -2849,7 +3159,9 @@ class FileOrganizerV2App:
                 f"  Moved:      {len(error.moved_files)}\n"
                 f"  Restored:   {len(error.restored_files)}\n"
                 f"  Unrestored: {len(error.unrestored_files)}\n\n"
-                f"Cause: {error.__cause__}"
+                f"Cause: {error.__cause__}\n\n"
+                "Next step: Check History and Logs (via About) before retrying. "
+                "Do not delete any recovery journal file."
             )
             self.status_var.set("Organization failed (partial rollback)")
             show_error(self.root, "Partial Rollback Failure", msg)
@@ -2861,7 +3173,9 @@ class FileOrganizerV2App:
                 f"{error}\n\n"
                 f"  Restored on disk: {len(error.restored_files)}\n"
                 f"  Not restored:     {len(error.unrestored_files)}\n"
-                f"  Journal retained: {'Yes' if error.journal_retained else 'No'}"
+                f"  Journal retained: {'Yes' if error.journal_retained else 'No'}\n\n"
+                "Next step: Restart the app to run startup recovery or inspect Logs via About. "
+                "Never delete the recovery journal."
             )
             self.recovery_state = StartupRecoveryState(
                 status="error",
@@ -2916,7 +3230,9 @@ class FileOrganizerV2App:
             self._active_duplicates_generation = None
             self.duplicates_view.show_empty_state(f"Duplicate scan failed: {error}", kind="error")
         self.status_var.set(f"{op_name} failed")
-        show_error(self.root, f"{op_name} Failed", f"{error}")
+        hint = format_error_recovery_hint(op_name, error)
+        message = f"{error}\n\n{hint}" if hint else f"{error}"
+        show_error(self.root, f"{op_name} Failed", message)
         if op_name in {"Organize", "Undo", "Quarantine"}:
             self.refresh_history()
 
@@ -2960,7 +3276,7 @@ def start_v2_app(*, base_dir: PathLike | None = None) -> int:
         data_dir = resolve_app_data_dir(base_dir)
     except StorageError as error:
         _show_startup_dialog(
-            "File Organizer Startup Error",
+            f"{PRODUCT_NAME} Startup Error",
             f"Could not resolve application data directory:\n{error}",
             error=True,
         )
@@ -2969,8 +3285,8 @@ def start_v2_app(*, base_dir: PathLike | None = None) -> int:
     acquisition = acquire_single_instance(data_dir)
     if acquisition.status is SingleInstanceStatus.ALREADY_RUNNING:
         _show_startup_dialog(
-            "File Organizer Already Running",
-            "File Organizer is already running for this application data directory.",
+            f"{PRODUCT_NAME} Already Running",
+            f"{PRODUCT_NAME} is already running for this application data directory.",
             error=False,
         )
         return 0
@@ -2980,9 +3296,9 @@ def start_v2_app(*, base_dir: PathLike | None = None) -> int:
         if acquisition.winerror is not None and f"WinError {acquisition.winerror}" not in detail:
             detail = f"{detail} (WinError {acquisition.winerror})"
         _show_startup_dialog(
-            "File Organizer Startup Error",
+            f"{PRODUCT_NAME} Startup Error",
             (
-                "File Organizer could not start because single-instance protection failed.\n\n"
+                f"{PRODUCT_NAME} could not start because single-instance protection failed.\n\n"
                 f"{detail}"
             ),
             error=True,

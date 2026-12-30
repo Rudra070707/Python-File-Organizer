@@ -432,7 +432,7 @@ class RulesView(ttk.Frame):
             self._shortcuts_card.body,
             text=(
                 "Shortcuts: Ctrl+O Browse   •   Ctrl+R Refresh   •   Ctrl+D Dry Run   •   "
-                "Ctrl+1–5 Switch views   •   Esc Close dialog"
+                "Ctrl+1–9 Switch views   •   F1 Context Help   •   Esc Close dialog"
             ),
             style="CardMuted.TLabel",
             font=(get_ui_font(), 9),

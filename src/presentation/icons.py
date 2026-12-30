@@ -43,30 +43,20 @@ def draw_vector_icon(
         canvas.configure(bg=bg)
 
     s = size / 24.0  # Design on a clean 24×24 coordinate grid.
-    p = lambda v: v * s  # noqa: E731
+
+    def p(v: float) -> float:
+        return v * s
 
     if name in ("dashboard", "home"):
         canvas.create_line(
-            p(3),
-            p(11),
-            p(12),
-            p(4),
-            p(21),
-            p(11),
+            [p(3), p(11), p(12), p(4), p(21), p(11)],
             fill=color,
             width=stroke,
             capstyle="round",
             joinstyle="round",
         )
         canvas.create_line(
-            p(5.5),
-            p(10),
-            p(5.5),
-            p(20),
-            p(18.5),
-            p(20),
-            p(18.5),
-            p(10),
+            [p(5.5), p(10), p(5.5), p(20), p(18.5), p(20), p(18.5), p(10)],
             fill=color,
             width=stroke,
             capstyle="round",
@@ -104,12 +94,7 @@ def draw_vector_icon(
                 p(8), p(14), p(16), p(14), fill=color, width=stroke, capstyle="round"
             )
             canvas.create_line(
-                p(13.2),
-                p(11.5),
-                p(16),
-                p(14),
-                p(13.2),
-                p(16.5),
+                [p(13.2), p(11.5), p(16), p(14), p(13.2), p(16.5)],
                 fill=color,
                 width=stroke,
                 capstyle="round",
@@ -123,16 +108,7 @@ def draw_vector_icon(
     elif name == "duplicates":
         canvas.create_rectangle(p(4), p(8), p(14), p(20), outline=color, width=stroke)
         canvas.create_line(
-            p(9),
-            p(8),
-            p(9),
-            p(4.5),
-            p(19),
-            p(4.5),
-            p(19),
-            p(16),
-            p(14),
-            p(16),
+            [p(9), p(8), p(9), p(4.5), p(19), p(4.5), p(19), p(16), p(14), p(16)],
             fill=color,
             width=stroke,
             joinstyle="round",
@@ -150,12 +126,7 @@ def draw_vector_icon(
             width=stroke,
         )
         canvas.create_line(
-            p(4.5),
-            p(5.5),
-            p(4.5),
-            p(10.5),
-            p(9.5),
-            p(10.5),
+            [p(4.5), p(5.5), p(4.5), p(10.5), p(9.5), p(10.5)],
             fill=color,
             width=stroke,
             capstyle="round",
@@ -163,12 +134,7 @@ def draw_vector_icon(
         )
         if name == "history":
             canvas.create_line(
-                p(12),
-                p(8.5),
-                p(12),
-                p(12.5),
-                p(15),
-                p(14.5),
+                [p(12), p(8.5), p(12), p(12.5), p(15), p(14.5)],
                 fill=color,
                 width=stroke,
                 capstyle="round",
@@ -176,39 +142,20 @@ def draw_vector_icon(
             )
     elif name == "profiles":
         canvas.create_line(
-            p(12),
-            p(4.5),
-            p(20.5),
-            p(9),
-            p(12),
-            p(13.5),
-            p(3.5),
-            p(9),
-            p(12),
-            p(4.5),
+            [p(12), p(4.5), p(20.5), p(9), p(12), p(13.5), p(3.5), p(9), p(12), p(4.5)],
             fill=color,
             width=stroke,
             joinstyle="round",
         )
         canvas.create_line(
-            p(3.5),
-            p(13.2),
-            p(12),
-            p(17.7),
-            p(20.5),
-            p(13.2),
+            [p(3.5), p(13.2), p(12), p(17.7), p(20.5), p(13.2)],
             fill=color,
             width=stroke,
             capstyle="round",
             joinstyle="round",
         )
         canvas.create_line(
-            p(3.5),
-            p(17),
-            p(12),
-            p(21.2),
-            p(20.5),
-            p(17),
+            [p(3.5), p(17), p(12), p(21.2), p(20.5), p(17)],
             fill=color,
             width=stroke,
             capstyle="round",
@@ -270,12 +217,7 @@ def draw_vector_icon(
             joinstyle="round",
         )
         canvas.create_line(
-            p(8.8),
-            p(12.2),
-            p(11.2),
-            p(14.6),
-            p(15.5),
-            p(9.5),
+            [p(8.8), p(12.2), p(11.2), p(14.6), p(15.5), p(9.5)],
             fill=color,
             width=stroke,
             capstyle="round",
@@ -288,12 +230,7 @@ def draw_vector_icon(
         )
     elif name == "check":
         canvas.create_line(
-            p(5),
-            p(12.5),
-            p(10),
-            p(17.5),
-            p(19),
-            p(6.5),
+            [p(5), p(12.5), p(10), p(17.5), p(19), p(6.5)],
             fill=color,
             width=stroke * 1.2,
             capstyle="round",
@@ -302,12 +239,7 @@ def draw_vector_icon(
     elif name == "arrow_right":
         canvas.create_line(p(5), p(12), p(19), p(12), fill=color, width=stroke, capstyle="round")
         canvas.create_line(
-            p(13),
-            p(6.5),
-            p(19),
-            p(12),
-            p(13),
-            p(17.5),
+            [p(13), p(6.5), p(19), p(12), p(13), p(17.5)],
             fill=color,
             width=stroke,
             capstyle="round",
@@ -315,12 +247,7 @@ def draw_vector_icon(
         )
     elif name == "back":
         canvas.create_line(
-            p(15),
-            p(6),
-            p(8),
-            p(12),
-            p(15),
-            p(18),
+            [p(15), p(6), p(8), p(12), p(15), p(18)],
             fill=color,
             width=stroke,
             capstyle="round",
@@ -328,12 +255,7 @@ def draw_vector_icon(
         )
     elif name == "forward":
         canvas.create_line(
-            p(9),
-            p(6),
-            p(16),
-            p(12),
-            p(9),
-            p(18),
+            [p(9), p(6), p(16), p(12), p(9), p(18)],
             fill=color,
             width=stroke,
             capstyle="round",
@@ -437,12 +359,7 @@ def draw_vector_icon(
             width=stroke,
         )
         canvas.create_line(
-            p(15.5),
-            p(4.5),
-            p(19.5),
-            p(5),
-            p(19),
-            p(9),
+            [p(15.5), p(4.5), p(19.5), p(5), p(19), p(9)],
             fill=color,
             width=stroke,
             capstyle="round",

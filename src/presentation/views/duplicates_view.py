@@ -20,7 +20,7 @@ if __package__ and __package__.count(".") >= 2:
         format_duplicate_group_details,
         format_duplicates_status_meta,
     )
-    from ..widgets import CardFrame, StatCard, StatusBanner, ViewHeader
+    from ..widgets import CardFrame, CollapsibleSection, StatCard, StatusBanner, ViewHeader
 else:
     from core.duplicates import DuplicateGroup, DuplicateScanResult, DuplicateScanStatus
     from presentation.dialogs import DetailDialog
@@ -34,7 +34,13 @@ else:
         format_duplicate_group_details,
         format_duplicates_status_meta,
     )
-    from presentation.widgets import CardFrame, StatCard, StatusBanner, ViewHeader
+    from presentation.widgets import (
+        CardFrame,
+        CollapsibleSection,
+        StatCard,
+        StatusBanner,
+        ViewHeader,
+    )
 
 _MIN_SIZE_OPTIONS: tuple[tuple[str, int], ...] = (
     ("All sizes", 0),
@@ -311,9 +317,17 @@ class DuplicatesView(ttk.Frame):
         self._selection_label = ttk.Label(sel_bar, textvariable=self.selection_var, style="TLabel")
         self._selection_label.pack(side="left", fill="x", expand=True)
 
-        # Search & filter bar
-        filter_bar = ttk.Frame(self, style="TFrame")
-        filter_bar.pack(fill="x", pady=(0, 5))
+        # Search & filter bar (expanded by default; active count remains visible if collapsed)
+        self._filter_section = CollapsibleSection(
+            self,
+            palette,
+            "Search & Filters",
+            expanded=True,
+            surface_bg=False,
+        )
+        self._filter_section.pack(fill="x", pady=(0, 5))
+        filter_bar = ttk.Frame(self._filter_section.content, style="TFrame")
+        filter_bar.pack(fill="x")
 
         ttk.Label(filter_bar, text="Search:", style="TLabel").pack(side="left", padx=(0, 4))
         self.search_var = tk.StringVar(value="")
@@ -339,9 +353,10 @@ class DuplicatesView(ttk.Frame):
         )
         self.details_button.pack(side="right", padx=(0, 4))
 
-        ttk.Button(
+        self.reset_filters_button = ttk.Button(
             filter_bar, text="Reset", style="Compact.TButton", command=self.clear_filters
-        ).pack(side="right", padx=(0, 4))
+        )
+        self.reset_filters_button.pack(side="right", padx=(0, 4))
 
         self.group_var = tk.StringVar(value="All")
         self.group_combo = ttk.Combobox(
@@ -507,8 +522,8 @@ class DuplicatesView(ttk.Frame):
         self.roots_listbox.configure(
             bg=palette.surface,
             fg=palette.text,
-            selectbackground=palette.accent,
-            selectforeground="#ffffff",
+            selectbackground=palette.tree_select_bg,
+            selectforeground=palette.tree_select_fg,
             highlightbackground=palette.border,
             highlightcolor=palette.accent,
         )
@@ -707,8 +722,37 @@ class DuplicatesView(ttk.Frame):
     def set_folder(self, folder: str | None) -> None:
         self.set_folders((folder,) if folder else ())
 
-    def show_banner(self, message: str, *, kind: str = "info") -> None:
-        self.safety_banner.set_message(message, kind=kind)
+    def active_filter_count(self) -> int:
+        """Count genuinely active non-default Duplicate Finder filters."""
+        count = 0
+        if self.search_var.get().strip():
+            count += 1
+        if self.min_size_var.get() != _MIN_SIZE_OPTIONS[0][0]:
+            count += 1
+        raw_group = self.group_var.get()
+        if raw_group and raw_group != "All":
+            count += 1
+        return count
+
+    def _update_filter_section_title(self) -> None:
+        active = self.active_filter_count()
+        title = f"Search & Filters ({active} active)" if active > 0 else "Search & Filters"
+        self._filter_section.set_title(title)
+
+    def show_banner(
+        self,
+        message: str,
+        *,
+        kind: str = "info",
+        action_text: str | None = None,
+        on_action: Callable[[], None] | None = None,
+    ) -> None:
+        self.safety_banner.set_message(
+            message,
+            kind=kind,
+            action_text=action_text,
+            on_action=on_action,
+        )
 
     def show_empty_state(self, message: str, *, kind: str = "info") -> None:
         self._result = None
@@ -728,6 +772,7 @@ class DuplicatesView(ttk.Frame):
         self.tree.delete(*self.tree.get_children())
         self.group_combo.configure(values=("All",))
         self.group_var.set("All")
+        self._update_filter_section_title()
         self.safety_banner.set_message(message, kind=kind)
         self._refresh_selection_summary()
         self._sync_selection_controls()
@@ -858,6 +903,7 @@ class DuplicatesView(ttk.Frame):
     def _apply_filters(self) -> None:
         if self._suspend_filters:
             return
+        self._update_filter_section_title()
         self.tree.delete(*self.tree.get_children())
         self._rows_by_iid = {}
         if self._result is None:
@@ -995,6 +1041,7 @@ class DuplicatesView(ttk.Frame):
         self._palette = palette
         self.header.apply_palette(palette)
         self._folder_card.apply_palette(palette)
+        self._filter_section.apply_palette(palette)
         self._apply_roots_listbox_palette(palette)
         self._secondary_meta_label.configure(background=palette.bg)
         for stat in (

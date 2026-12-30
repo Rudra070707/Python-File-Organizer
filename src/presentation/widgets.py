@@ -65,10 +65,19 @@ class CardFrame(tk.Frame):
         self._accent_border = accent_border
         self._interactive = interactive or on_click is not None
         self._hovered = False
+        self._focused = False
         self._on_click = on_click
         outer_bg = parent_bg or palette.bg
 
-        super().__init__(master, bg=outer_bg, bd=0, highlightthickness=0)
+        super().__init__(
+            master,
+            bg=outer_bg,
+            bd=0,
+            highlightthickness=2 if self._interactive else 0,
+            highlightbackground=outer_bg,
+            highlightcolor=palette.accent,
+            takefocus=self._interactive,
+        )
         self._canvas = tk.Canvas(self, bg=outer_bg, bd=0, highlightthickness=0, takefocus=0)
         self._canvas.pack(fill="both", expand=True)
         # Keep padding inside rounded edge so body never overlaps border arcs.
@@ -87,6 +96,11 @@ class CardFrame(tk.Frame):
                 w.bind("<Leave>", self._on_leave, add="+")
                 if on_click is not None:
                     w.bind("<Button-1>", lambda _e: on_click(), add="+")
+            if on_click is not None:
+                self.bind("<Return>", lambda _e: on_click(), add="+")
+                self.bind("<space>", lambda _e: on_click(), add="+")
+            self.bind("<FocusIn>", self._on_focus_in, add="+")
+            self.bind("<FocusOut>", self._on_focus_out, add="+")
         self._redraw()
 
     def _effective_parent_bg(self) -> str:
@@ -106,12 +120,27 @@ class CardFrame(tk.Frame):
         self._hovered = False
         self._redraw()
 
+    def _on_focus_in(self, _event: tk.Event | None = None) -> None:
+        self._focused = True
+        self._redraw()
+
+    def _on_focus_out(self, _event: tk.Event | None = None) -> None:
+        self._focused = False
+        self._redraw()
+
     def _redraw(self, event: tk.Event | None = None) -> None:
         with contextlib.suppress(tk.TclError):
             w = event.width if event is not None else max(self._canvas.winfo_width(), 60)
             h = event.height if event is not None else max(self._canvas.winfo_height(), 40)
             outer_bg = self._effective_parent_bg()
-            self.configure(bg=outer_bg)
+            if self._interactive:
+                self.configure(
+                    bg=outer_bg,
+                    highlightbackground=outer_bg,
+                    highlightcolor=self._palette.accent,
+                )
+            else:
+                self.configure(bg=outer_bg)
             self._canvas.configure(bg=outer_bg)
             self._canvas.delete("card_bg")
             # Subtle 1px drop shadow for depth
@@ -126,7 +155,7 @@ class CardFrame(tk.Frame):
             )
             outline = (
                 self._palette.accent
-                if (self._accent_border or (self._interactive and self._hovered))
+                if (self._accent_border or (self._interactive and (self._hovered or self._focused)))
                 else self._palette.border
             )
             card_pts = _rounded_rect_points(0, 0, w - 2, h - 3, self._radius)
@@ -307,11 +336,22 @@ class StatusBanner(tk.Frame):
             pady=8,
         )
         self._label.pack(side="left", fill="x", expand=True)
+        self.action_button = ttk.Button(
+            self,
+            text="",
+            style="Compact.TButton",
+            command=lambda: None,
+        )
+        self._action_visible = False
+        self._last_width = 760
         self.bind("<Configure>", self._update_wrap)
         self.apply_palette(palette)
 
-    def _update_wrap(self, event: tk.Event) -> None:
-        new_wrap = max(220, event.width - 36)
+    def _update_wrap(self, event: tk.Event | None = None) -> None:
+        if event is not None:
+            self._last_width = event.width
+        reserve = 160 if self._action_visible else 36
+        new_wrap = max(200, self._last_width - reserve)
         self._label.configure(wraplength=new_wrap)
 
     def _colors_for_kind(self, palette: ThemePalette, kind: str) -> tuple[str, str]:
@@ -323,9 +363,36 @@ class StatusBanner(tk.Frame):
             return (palette.success_bg, palette.success)
         return (palette.info_bg, palette.accent)
 
-    def set_message(self, message: str, *, kind: str = "info") -> None:
+    def set_action(self, text: str, command: Callable[[], None]) -> None:
+        """Display a keyboard-accessible inline action button inside the banner."""
+        self.action_button.configure(text=text, command=command)
+        if not self._action_visible:
+            self.action_button.pack(side="right", padx=(6, 10), pady=6)
+            self._action_visible = True
+            self._update_wrap()
+
+    def clear_action(self) -> None:
+        """Hide any inline banner action button."""
+        if self._action_visible:
+            self.action_button.pack_forget()
+            self._action_visible = False
+            self._update_wrap()
+
+    def set_message(
+        self,
+        message: str,
+        *,
+        kind: str = "info",
+        action_text: str | None = None,
+        on_action: Callable[[], None] | None = None,
+        preserve_action: bool = False,
+    ) -> None:
         self._kind = kind
         self._text_var.set(message)
+        if action_text and on_action is not None:
+            self.set_action(action_text, on_action)
+        elif not preserve_action:
+            self.clear_action()
         self.apply_palette(self._palette)
 
     def apply_palette(self, palette: ThemePalette) -> None:
@@ -632,7 +699,7 @@ class StepBar(tk.Frame):
                     fill, outline, txt_color, caption_color = (
                         p.success,
                         p.success,
-                        "#FFFFFF",
+                        p.accent_text,
                         p.success,
                     )
                     symbol = "\u2713"
@@ -640,7 +707,7 @@ class StepBar(tk.Frame):
                     fill, outline, txt_color, caption_color = (
                         p.accent,
                         p.accent,
-                        "#FFFFFF",
+                        p.accent_text,
                         p.accent,
                     )
                     symbol = str(i + 1)
@@ -719,6 +786,13 @@ class CollapsibleSection(tk.Frame):
         arrow = "\u25be" if self._expanded else "\u25b8"
         return f"{arrow}  {self._title}"
 
+    def set_title(self, title: str) -> None:
+        if title == self._title:
+            return
+        self._title = title
+        with contextlib.suppress(tk.TclError):
+            self.toggle_btn.configure(text=self._label_text())
+
     def set_expanded(self, expanded: bool) -> None:
         if expanded == self._expanded:
             return
@@ -796,6 +870,33 @@ class EmptyState(tk.Frame):
             )
             self.cta_button.pack(pady=(12, 0))
         self._draw_badge(palette)
+
+    def configure_state(
+        self,
+        *,
+        icon_name: str | None = None,
+        title: str,
+        description: str,
+        cta_text: str | None = None,
+        on_cta: Callable[[], None] | None = None,
+    ) -> None:
+        """Update icon, copy, and optional single primary action without recreating widgets."""
+        if icon_name and icon_name != self._icon_name:
+            self._icon_name = icon_name
+            self._draw_badge(self._palette)
+        self._title_lbl.configure(text=title)
+        self._desc_lbl.configure(text=description)
+        if cta_text and on_cta is not None:
+            if self.cta_button is None:
+                self.cta_button = ttk.Button(
+                    self, text=cta_text, style="Accent.TButton", command=on_cta
+                )
+            else:
+                self.cta_button.configure(text=cta_text, command=on_cta)
+            if not self.cta_button.winfo_manager():
+                self.cta_button.pack(pady=(12, 0))
+        elif self.cta_button is not None and self.cta_button.winfo_manager():
+            self.cta_button.pack_forget()
 
     def _draw_badge(self, palette: ThemePalette) -> None:
         bg = palette.surface if self._surface_bg else palette.bg

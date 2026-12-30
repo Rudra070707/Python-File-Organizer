@@ -9,12 +9,22 @@ from tkinter import ttk
 if __package__ and __package__.count(".") >= 2:
     from ...services.history_service import OperationRecord
     from ..theme import ThemePalette
-    from ..viewmodels import filter_and_sort_history_items
-    from ..widgets import CardFrame, StatusBanner, ViewHeader
+    from ..viewmodels import (
+        HistoryRowView,
+        filter_and_sort_history_items,
+        format_history_selection_summary,
+        resolve_history_destination_folder,
+    )
+    from ..widgets import CardFrame, EmptyState, StatusBanner, ViewHeader
 else:
     from presentation.theme import ThemePalette
-    from presentation.viewmodels import filter_and_sort_history_items
-    from presentation.widgets import CardFrame, StatusBanner, ViewHeader
+    from presentation.viewmodels import (
+        HistoryRowView,
+        filter_and_sort_history_items,
+        format_history_selection_summary,
+        resolve_history_destination_folder,
+    )
+    from presentation.widgets import CardFrame, EmptyState, StatusBanner, ViewHeader
     from services.history_service import OperationRecord
 
 _HISTORY_FILTERS: tuple[tuple[str, str], ...] = (
@@ -52,6 +62,8 @@ class HistoryView(ttk.Frame):
         on_refresh: Callable[[], None],
         on_details: Callable[[str], None],
         on_undo: Callable[[str], None],
+        on_open_source: Callable[[str], None] | None = None,
+        on_open_destination: Callable[[str], None] | None = None,
         on_export_csv: Callable[[], None] | None = None,
         on_export_json: Callable[[], None] | None = None,
         on_context_help: Callable[[], None] | None = None,
@@ -59,15 +71,22 @@ class HistoryView(ttk.Frame):
         super().__init__(master, style="TFrame")
         self._palette = palette
         self._platform_undo_supported = platform_undo_supported
+        self._on_refresh = on_refresh
         self._on_details = on_details
         self._on_undo = on_undo
+        self._on_open_source = on_open_source
+        self._on_open_destination = on_open_destination
         self._cached_records: tuple[OperationRecord, ...] = ()
-        self._visible_pairs: tuple[tuple[object, OperationRecord], ...] = ()
+        self._visible_pairs: tuple[tuple[HistoryRowView, OperationRecord], ...] = ()
+        self._records_by_id: dict[str, OperationRecord] = {}
         self._can_undo_map: dict[str, bool] = {}
         self._sort_column: str | None = None
         self._sort_descending: bool = False
         self._busy = False
         self._blocked = False
+        self._loading = False
+        self._error_message = ""
+        self._empty_state_kind: str | None = None
         self._suspend_query = False
 
         subtitle = (
@@ -98,6 +117,22 @@ class HistoryView(ttk.Frame):
             state="disabled",
         )
         self.details_button.pack(side="left", padx=(0, 6))
+        self.open_source_button = ttk.Button(
+            toolbar,
+            text="Open Source",
+            style="Compact.TButton",
+            command=self._handle_open_source,
+            state="disabled",
+        )
+        self.open_source_button.pack(side="left", padx=(0, 6))
+        self.open_dest_button = ttk.Button(
+            toolbar,
+            text="Open Destination",
+            style="Compact.TButton",
+            command=self._handle_open_destination,
+            state="disabled",
+        )
+        self.open_dest_button.pack(side="left", padx=(0, 6))
         self.undo_button = ttk.Button(
             toolbar,
             text="Undo Selected",
@@ -172,6 +207,28 @@ class HistoryView(ttk.Frame):
         )
         self.banner.pack(fill="x", pady=(0, 6))
 
+        # Pack compact selected-operation summary strip BEFORE expanding table so it never clips.
+        self._detail_card = CardFrame(self, palette, padding=8)
+        self._detail_card._canvas.configure(height=64)
+        self._detail_card.pack(side="bottom", fill="x", pady=(6, 0))
+        self.detail_var = tk.StringVar(
+            value="Select an operation to inspect its type, destination, Undo eligibility, and any recovery notes."
+        )
+        self._detail_label = ttk.Label(
+            self._detail_card.body,
+            textvariable=self.detail_var,
+            style="CardMuted.TLabel",
+            wraplength=760,
+            justify="left",
+            anchor="w",
+        )
+        self._detail_label.pack(fill="x")
+        self._detail_card.body.bind(
+            "<Configure>",
+            lambda e: self._detail_label.configure(wraplength=max(240, e.width - 12)),
+        )
+        self._detail_card.after_idle(self._detail_card._sync_requested_size)
+
         self._table_card = CardFrame(self, palette, padding=6)
         self._table_card.pack(fill="both", expand=True)
 
@@ -192,7 +249,7 @@ class HistoryView(ttk.Frame):
             )
 
         self.tree.column("timestamp", width=148, minwidth=125, anchor="w", stretch=False)
-        self.tree.column("operation_id", width=118, minwidth=88, anchor="w", stretch=False)
+        self.tree.column("operation_id", width=150, minwidth=110, anchor="w", stretch=False)
         self.tree.column("folder", width=175, minwidth=115, anchor="w", stretch=True)
         self.tree.column("moved", width=78, minwidth=66, anchor="e", stretch=False)
         self.tree.column("status", width=90, minwidth=72, anchor="w", stretch=False)
@@ -210,10 +267,85 @@ class HistoryView(ttk.Frame):
         self._table_card.body.rowconfigure(0, weight=1)
         self._table_card.body.columnconfigure(0, weight=1)
 
+        self.empty_state = EmptyState(
+            self._table_card.body,
+            palette,
+            icon_name="history",
+            title="No operations recorded yet",
+            description=(
+                "Completed folder organizations and duplicate quarantines will appear here "
+                "with Undo status."
+            ),
+            cta_text="Refresh",
+            on_cta=on_refresh,
+        )
+
         self.tree.bind("<<TreeviewSelect>>", self._sync_selection_buttons)
         self.tree.bind("<Double-1>", lambda _e: self._handle_details())
         self.tree.bind("<Return>", lambda _e: self._handle_details())
         self._configure_tree_tags(palette)
+        self._sync_empty_state()
+
+    @property
+    def empty_state_kind(self) -> str | None:
+        return self._empty_state_kind
+
+    def _sync_empty_state(self) -> None:
+        if self._blocked:
+            self._empty_state_kind = "error"
+            self.empty_state.configure_state(
+                icon_name="warning",
+                title="History unavailable",
+                description=(
+                    self._error_message
+                    or "History could not be loaded safely. Check Logs via About."
+                ),
+                cta_text=None,
+                on_cta=None,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        if (self._busy or self._loading) and not self._cached_records:
+            self._empty_state_kind = "loading"
+            self.empty_state.configure_state(
+                icon_name="history",
+                title="Refreshing history...",
+                description="History will appear automatically when the current operation finishes.",
+                cta_text=None,
+                on_cta=None,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        if not self._cached_records:
+            self._empty_state_kind = "empty"
+            self.empty_state.configure_state(
+                icon_name="history",
+                title="No operations recorded yet",
+                description=(
+                    "Completed folder organizations and duplicate quarantines will appear here "
+                    "with Undo status."
+                ),
+                cta_text="Refresh",
+                on_cta=self._on_refresh,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        if not self._visible_pairs:
+            self._empty_state_kind = "filtered_empty"
+            self.empty_state.configure_state(
+                icon_name="search",
+                title="No matching operations",
+                description=(
+                    f"All {len(self._cached_records)} recorded operation(s) are hidden by "
+                    "your current search or filter."
+                ),
+                cta_text="Clear Filters",
+                on_cta=self.clear_filters,
+            )
+            self.empty_state.grid(row=0, column=0, rowspan=2, columnspan=2, sticky="nsew")
+            return
+        self._empty_state_kind = None
+        self.empty_state.grid_remove()
 
     @property
     def visible_count(self) -> int:
@@ -293,6 +425,16 @@ class HistoryView(ttk.Frame):
         if op_id and not self._blocked:
             self._on_details(op_id)
 
+    def _handle_open_source(self) -> None:
+        op_id = self.selected_operation_id()
+        if op_id and not self._blocked and not self._busy and self._on_open_source is not None:
+            self._on_open_source(op_id)
+
+    def _handle_open_destination(self) -> None:
+        op_id = self.selected_operation_id()
+        if op_id and not self._blocked and not self._busy and self._on_open_destination is not None:
+            self._on_open_destination(op_id)
+
     def _handle_undo(self) -> None:
         op_id = self.selected_operation_id()
         if op_id and not self._busy and not self._blocked and self._can_undo_map.get(op_id, False):
@@ -306,21 +448,59 @@ class HistoryView(ttk.Frame):
 
     def _sync_selection_buttons(self, _event: tk.Event | None = None) -> None:
         op_id = self.selected_operation_id()
-        if self._blocked or op_id is None:
+        record = self._records_by_id.get(op_id) if op_id is not None else None
+        if self._blocked or op_id is None or record is None:
             self.details_button.configure(state="disabled")
+            self.open_source_button.configure(state="disabled")
+            self.open_dest_button.configure(text="Open Destination", state="disabled")
             self.undo_button.configure(state="disabled")
+            if self._blocked:
+                self.detail_var.set(
+                    "History is paused while recovery attention is required. Check Logs via About."
+                )
+            else:
+                self.detail_var.set(
+                    "Select an operation to inspect its type, destination, Undo eligibility, "
+                    "and any recovery notes."
+                )
             return
         self.details_button.configure(state="normal")
+        has_src = (
+            not self._busy and self._on_open_source is not None and bool(record.root_folder.strip())
+        )
+        self.open_source_button.configure(state="normal" if has_src else "disabled")
+        dest_folder = resolve_history_destination_folder(record)
+        dest_label = (
+            "Open Quarantine"
+            if record.operation_type == "duplicate_quarantine"
+            else "Open Destination"
+        )
+        has_dest = (
+            not self._busy and self._on_open_destination is not None and dest_folder is not None
+        )
+        self.open_dest_button.configure(
+            text=dest_label,
+            state="normal" if has_dest else "disabled",
+        )
         can_undo = (
             not self._busy
             and self._platform_undo_supported
             and self._can_undo_map.get(op_id, False)
         )
         self.undo_button.configure(state="normal" if can_undo else "disabled")
+        self.detail_var.set(
+            format_history_selection_summary(
+                record,
+                platform_undo_supported=self._platform_undo_supported,
+                recovery_blocked=self._blocked,
+            )
+        )
+        self._detail_card._sync_requested_size()
 
     def _populate_tree(self) -> None:
         previous = self.selected_operation_id()
         self._can_undo_map.clear()
+        self._records_by_id.clear()
         for item_id in self.tree.get_children():
             self.tree.delete(item_id)
 
@@ -334,8 +514,9 @@ class HistoryView(ttk.Frame):
             sort_descending=self._sort_descending,
         )
         self._visible_pairs = visible
-        for index, (row, _rec) in enumerate(visible):
+        for index, (row, rec) in enumerate(visible):
             self._can_undo_map[row.operation_id] = row.can_undo
+            self._records_by_id[row.operation_id] = rec
             tag = "odd" if index % 2 else "even"
             self.tree.insert(
                 "",
@@ -365,11 +546,14 @@ class HistoryView(ttk.Frame):
 
         self._sync_export_buttons()
         self._sync_selection_buttons()
+        self._sync_empty_state()
 
     def show_records(
         self, records: tuple[OperationRecord, ...], *, warning: str | None = None
     ) -> None:
         self._blocked = False
+        self._loading = False
+        self._error_message = ""
         self._cached_records = records
         self._populate_tree()
 
@@ -398,20 +582,26 @@ class HistoryView(ttk.Frame):
 
     def show_deferred_notice(self, message: str) -> None:
         """Inform the user that History refresh is deferred while an operation is active."""
+        self._loading = True
         self.banner.set_message(message, kind="info")
+        self._sync_empty_state()
 
     def show_unavailable(self, message: str) -> None:
         """Display an explicit unavailable state without exposing stale records."""
         self._blocked = True
+        self._loading = False
+        self._error_message = message
         self._cached_records = ()
         self._visible_pairs = ()
         self._can_undo_map.clear()
+        self._records_by_id.clear()
         for item_id in self.tree.get_children():
             self.tree.delete(item_id)
         self.count_var.set("Showing 0 of 0 operations")
         self.banner.set_message(message, kind="error")
         self._sync_export_buttons()
         self._sync_selection_buttons()
+        self._sync_empty_state()
 
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -422,12 +612,15 @@ class HistoryView(ttk.Frame):
         self.clear_filters_button.configure(state=normal_if_idle)
         self._sync_export_buttons()
         self._sync_selection_buttons()
+        self._sync_empty_state()
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
         self.header.apply_palette(palette)
         self._table_card.apply_palette(palette)
+        self._detail_card.apply_palette(palette)
         self.banner.apply_palette(palette)
+        self.empty_state.apply_palette(palette)
         self._configure_tree_tags(palette)
 
 

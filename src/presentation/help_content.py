@@ -57,6 +57,77 @@ HELP_CATEGORIES: tuple[str, ...] = (
 )
 
 
+# Single source of truth for actual implemented bindings in app.py, views/*.py, and dialogs.py.
+KEYBOARD_SHORTCUTS: tuple[tuple[str, str, str, str], ...] = (
+    ("Navigation", "Ctrl+1", "App window*", "Open Home / Dashboard."),
+    ("Navigation", "Ctrl+2", "App window*", "Open Organize Files."),
+    ("Navigation", "Ctrl+3", "App window*", "Open Duplicate Finder."),
+    ("Navigation", "Ctrl+4", "App window*", "Open Storage Analytics."),
+    ("Navigation", "Ctrl+5", "App window*", "Open History & Undo."),
+    ("Navigation", "Ctrl+6", "App window*", "Open Profiles."),
+    ("Navigation", "Ctrl+7", "App window*", "Open Custom Rules."),
+    ("Navigation", "Ctrl+8", "App window*", "Open Help & Learn."),
+    ("Navigation", "Ctrl+9", "App window*", "Open Settings."),
+    ("Operations", "Ctrl+O", "App window*", "Browse folder to organize."),
+    (
+        "Operations",
+        "Ctrl+R",
+        "App window*",
+        "Refresh the active screen (Organize preview, History, Analytics scan, or Duplicate scan).",
+    ),
+    (
+        "Operations",
+        "Ctrl+D",
+        "App window*",
+        "Run non-mutating Dry Run simulation for the selected Organize folder.",
+    ),
+    ("Help", "F1", "App window", "Open contextual help for the active screen."),
+    ("Focused Views", "Tab / Shift+Tab", "Active view", "Move keyboard focus forward or backward."),
+    (
+        "Focused Views",
+        "Enter / Space",
+        "Focused control",
+        "Activate focused sidebar item, button, or checkbox.",
+    ),
+    (
+        "Focused Views",
+        "Enter / Double-click",
+        "List rows",
+        "Inspect details (Organize, History, Duplicates), edit rule (Rules), or apply profile (Profiles).",
+    ),
+    (
+        "Focused Views",
+        "Enter",
+        "Rules tester inputs",
+        "Run the rule test against the sample filename/size.",
+    ),
+    (
+        "Focused Views",
+        "Space",
+        "Duplicates table row",
+        "Toggle quarantine selection checkbox (single-folder non-recursive scans only).",
+    ),
+    (
+        "Focused Views",
+        "Delete",
+        "Duplicates folder list",
+        "Remove the highlighted folder from the scan queue (never deletes files on disk).",
+    ),
+    (
+        "Dialogs",
+        "Escape",
+        "Open dialog",
+        "Close the active dialog without applying changes (skips the Welcome tour).",
+    ),
+)
+
+
+def _format_shortcut_group(group: str) -> tuple[str, ...]:
+    return tuple(
+        f"{keys}  —  {desc}  [{scope}]" for g, keys, scope, desc in KEYBOARD_SHORTCUTS if g == group
+    )
+
+
 HELP_ARTICLES: tuple[HelpArticle, ...] = (
     # --- A. Getting Started ---
     HelpArticle(
@@ -408,24 +479,64 @@ HELP_ARTICLES: tuple[HelpArticle, ...] = (
         action_label="Open History & Undo",
         action_view="history",
     ),
+    HelpArticle(
+        article_id="gs-shortcuts",
+        category="Getting Started",
+        title="Keyboard shortcuts",
+        summary="Every implemented shortcut grouped by navigation, operations, focused views, and dialogs.",
+        keywords=("keyboard", "shortcuts", "hotkeys", "keys", "ctrl", "f1", "escape", "tab"),
+        blocks=(
+            HelpBlock(
+                "p",
+                "All shortcuts below match the live bindings in this application. "
+                "Entries marked [App window*] are ignored while typing inside text boxes "
+                "or dropdowns so normal editing is never interrupted. No shortcut permanently "
+                "deletes files or triggers real Organize moves.",
+            ),
+            HelpBlock("h2", "Navigation"),
+            HelpBlock("bullets", _format_shortcut_group("Navigation")),
+            HelpBlock("h2", "Operations"),
+            HelpBlock("bullets", _format_shortcut_group("Operations")),
+            HelpBlock("h2", "Help"),
+            HelpBlock("bullets", _format_shortcut_group("Help")),
+            HelpBlock("h2", "Focused Views & Lists"),
+            HelpBlock("bullets", _format_shortcut_group("Focused Views")),
+            HelpBlock("h2", "Dialogs"),
+            HelpBlock("bullets", _format_shortcut_group("Dialogs")),
+            HelpBlock(
+                "callout",
+                "Delete inside the Duplicate Finder folder list only removes that folder from "
+                "the scan list — it never touches or deletes files on your drive.",
+                title="Safe shortcuts only",
+                tone="success",
+            ),
+        ),
+        related=("gs-first-org", "org-dry-run", "uh-restore"),
+        action_label="Open Settings",
+        action_view="settings",
+    ),
     # --- D. Undo and History ---
     HelpArticle(
         article_id="uh-history",
         category="Undo and History",
         title="Using Operation History",
-        summary="Search, filter, inspect, and export past organization and quarantine records.",
-        keywords=("history", "records", "search", "filter", "export", "details"),
+        summary="Search, filter, inspect, open verified folders, and export past operations.",
+        keywords=("history", "records", "search", "filter", "export", "details", "folder"),
         blocks=(
             HelpBlock(
                 "p",
                 "History lists completed organization and quarantine operations stored in "
-                "%LOCALAPPDATA%\\FileOrganizer\\history\\history.json. Select any record and "
-                "click View Details (or double-click) to inspect every moved file.",
+                "%LOCALAPPDATA%\\FileOrganizer\\history\\history.json. Select any record to see "
+                "a compact summary below the table, or click View Details (or double-click) to "
+                "inspect every moved file and recovery note.",
             ),
             HelpBlock(
-                "p",
-                "Use Search, Filter, Export CSV, and Export JSON to audit past activity or keep "
-                "records outside the application.",
+                "bullets",
+                (
+                    "Open Source — Opens the verified source folder recorded for the selected operation.",
+                    "Open Quarantine / Open Destination — Enabled only when a single unambiguous destination or quarantine folder exists and passes link/junction safety checks.",
+                    "Search, Filter, Export CSV, and Export JSON help audit past activity without reloading disk on every keystroke.",
+                ),
             ),
         ),
         related=("uh-persistent", "uh-restore"),
@@ -468,8 +579,8 @@ HELP_ARTICLES: tuple[HelpArticle, ...] = (
                 (
                     "Open History from the left sidebar.",
                     "Select an operation marked Available in the Undo Status column.",
-                    "Click Undo Selected and confirm the dialog.",
-                    "If an original path is now occupied by a different file, Undo skips that file instead of overwriting it and marks the operation Partially Undone.",
+                    "Check the summary strip below the table, then click Undo Selected and review the confirmation dialog (operation ID, folder, file count, and journal note).",
+                    "If an original path is occupied, moved, locked, or deleted externally, Undo skips that file instead of overwriting it and marks the operation Partially Undone.",
                 ),
             ),
         ),

@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from tkinter import messagebox, ttk
 
 if __package__ and "." in __package__:
+    from ..brand import PRODUCT_FULL_NAME, PRODUCT_LICENSE, PRODUCT_NAME
     from ..core.profiles import normalize_profile_description, normalize_profile_name
     from ..core.quarantine import QuarantinePlan
     from ..core.rules import (
@@ -17,6 +18,7 @@ if __package__ and "." in __package__:
         validate_custom_category_name,
     )
 else:
+    from brand import PRODUCT_FULL_NAME, PRODUCT_LICENSE, PRODUCT_NAME
     from core.profiles import normalize_profile_description, normalize_profile_name
     from core.quarantine import QuarantinePlan
     from core.rules import (
@@ -62,29 +64,83 @@ def _parse_optional_size(raw: str, unit: str, label: str) -> int | None:
     return value * _SIZE_UNITS.get(unit, 1)
 
 
-def confirm_organize(parent: tk.Misc, *, file_count: int, strategy_label: str) -> bool:
+def confirm_organize(
+    parent: tk.Misc,
+    *,
+    file_count: int,
+    strategy_label: str,
+    folder_name: str | None = None,
+    renamed_count: int = 0,
+    skipped_count: int = 0,
+    undo_available: bool | None = None,
+) -> bool:
     """Confirm before executing real filesystem moves."""
+    target_clause = f" in '{folder_name}'" if folder_name else ""
+    details = [f"  Duplicate policy: {strategy_label}"]
+    if renamed_count > 0:
+        details.append(f"  Will rename:      {renamed_count} file(s)")
+    if skipped_count > 0:
+        details.append(f"  Skipped/excluded: {skipped_count} file(s)")
+    if undo_available is True:
+        undo_line = "Persistent Undo will be available in History after completion."
+    elif undo_available is False:
+        undo_line = "Note: Persistent Undo is currently unavailable on this platform or while recovery is blocked."
+    else:
+        undo_line = ""
+    parts = [
+        f"Organize {file_count} file(s){target_clause}?",
+        "\n".join(details),
+        "Files will be moved into category subfolders with no-clobber safety checks.",
+    ]
+    if undo_line:
+        parts.append(undo_line)
     return bool(
         messagebox.askyesno(
             "Confirm Organization",
-            (
-                f"Organize {file_count} file(s) using duplicate policy: {strategy_label}?\n\n"
-                "Files will be moved into category subfolders with no-clobber safety checks."
-            ),
+            "\n\n".join(parts),
             parent=parent,
         )
     )
 
 
-def confirm_undo(parent: tk.Misc, *, move_count: int) -> bool:
-    """Confirm before restoring files from a persisted operation."""
+def confirm_undo(
+    parent: tk.Misc,
+    *,
+    move_count: int,
+    operation_id: str | None = None,
+    operation_type: str | None = None,
+    folder_name: str | None = None,
+    already_undone_count: int = 0,
+) -> bool:
+    """Confirm before attempting identity-verified Undo from a persisted operation."""
+    op_label = (
+        "Duplicate Quarantine"
+        if operation_type == "duplicate_quarantine"
+        else "Folder Organization"
+    )
+    header_parts = [f"Attempt to undo {op_label}"]
+    if operation_id:
+        header_parts.append(f"({operation_id})")
+    if folder_name:
+        header_parts.append(f"in '{folder_name}'")
+    header = " ".join(header_parts) + "?"
+
+    details = [f"  Files to attempt: {move_count}"]
+    if already_undone_count > 0:
+        details.append(f"  Already restored: {already_undone_count}")
     return bool(
         messagebox.askyesno(
             "Confirm Persistent Undo",
             (
-                f"Attempt to restore up to {move_count} file(s) back to their original paths?\n\n"
-                "Only files whose recorded identity still matches will be restored. "
-                "Existing source files will never be overwritten."
+                f"{header}\n\n"
+                f"{chr(10).join(details)}\n\n"
+                "Expected result: Eligible files will be moved back to their original paths. "
+                "Only files whose recorded identity still matches will be restored.\n\n"
+                "If an original location is occupied, moved, locked, or deleted externally, "
+                "existing files are never overwritten — Undo skips that file and reports Partial Undo. "
+                "Restoration is not guaranteed regardless of disk state.\n\n"
+                "Recovery: A write-ahead journal protects interrupted restores. Check History → "
+                "View Details or Logs (via About) if errors occur; never delete history.undo_journal.json."
             ),
             parent=parent,
         )
@@ -701,7 +757,7 @@ class QuarantineConfirmDialog(tk.Toplevel):
         self.configure(bg=palette.bg)
         self.geometry("760x520")
         self.minsize(600, 380)
-        self.transient(parent)  # type: ignore[arg-type]
+        self.transient(parent.winfo_toplevel())
         self.grab_set()
 
         outer = ttk.Frame(self, style="TFrame", padding=16)
@@ -721,17 +777,39 @@ class QuarantineConfirmDialog(tk.Toplevel):
         else:
             size_txt = f"{total_mb:,} bytes"
 
+        all_keep_one = bool(plan.affected_group_remaining) and all(
+            remaining >= 1 for _gid, remaining in plan.affected_group_remaining
+        )
+        if all_keep_one:
+            min_remaining = min(remaining for _gid, remaining in plan.affected_group_remaining)
+            retained_line = (
+                f"Copies retained outside quarantine: at least {min_remaining} verified "
+                "physical copy/copies per affected group (details below)."
+            )
+        else:
+            retained_line = (
+                "Check the per-group remaining counts below before confirming "
+                "(no copy retention is assumed where count is 0)."
+            )
+
         summary_lines = [
-            f"Files selected: {plan.file_count}  •  Groups affected: {plan.group_count}  •  "
-            f"Logical size: {size_txt}",
-            "Files will be MOVED to the same-volume quarantine folder — NOT deleted.",
-            "This operation is recorded in History and can be undone (restored) anytime.",
+            f"Files selected to quarantine: {plan.file_count}  •  "
+            f"Groups affected: {plan.group_count}  •  Logical size: {size_txt}",
+            retained_line,
+            "Quarantine MOVES selected copies into a same-volume folder — it does NOT "
+            "permanently delete files and does NOT free disk space while quarantined.",
+            "Reversible on Windows: Recorded in History with a write-ahead recovery journal. "
+            "Use History → Undo to restore eligible files (never overwrites existing files).",
+            "Scope: Only verified single-folder, non-recursive duplicate copies with unchanged "
+            "file identity are eligible; hard-link aliases cannot be quarantined.",
         ]
+        self.summary_text = "\n".join(summary_lines)
         ttk.Label(
             outer,
-            text="\n".join(summary_lines),
+            text=self.summary_text,
             style="Subtitle.TLabel",
             justify="left",
+            wraplength=710,
         ).pack(anchor="w", pady=(6, 10))
 
         body_lines = [
@@ -743,7 +821,7 @@ class QuarantineConfirmDialog(tk.Toplevel):
         for gid, remaining in plan.affected_group_remaining:
             body_lines.append(f"  • {gid}: {remaining} copy/copies will remain")
         body_lines.append("")
-        body_lines.append("Scheduled moves:")
+        body_lines.append("Scheduled moves (NOT permanent deletion):")
         for idx, item in enumerate(plan.items, start=1):
             body_lines.extend(
                 [
@@ -752,6 +830,7 @@ class QuarantineConfirmDialog(tk.Toplevel):
                     f"     To:   {item.destination_path}",
                 ]
             )
+        self.body_text = "\n".join(body_lines)
 
         # Pack buttons FIRST on bottom so they can never be clipped below the dialog fold.
         btn_row = ttk.Frame(outer, style="TFrame")
@@ -802,14 +881,30 @@ class QuarantineConfirmDialog(tk.Toplevel):
         self.destroy()
 
 
+def _restore_focus(widget: tk.Misc | None) -> None:
+    """Best-effort return of keyboard focus after closing a modal dialog."""
+    if widget is None:
+        return
+    try:
+        if widget.winfo_exists():
+            widget.focus_set()
+    except tk.TclError:
+        pass
+
+
 def confirm_quarantine_duplicates(
     parent: tk.Misc,
     palette: ThemePalette,
     plan: QuarantinePlan,
 ) -> bool:
     """Display the explicit Quarantine confirmation dialog and return user choice."""
+    try:
+        prev_focus = parent.focus_get()
+    except tk.TclError:
+        prev_focus = None
     dialog = QuarantineConfirmDialog(parent, palette, plan)
     parent.wait_window(dialog)
+    _restore_focus(prev_focus)
     return dialog.confirmed
 
 
@@ -829,7 +924,7 @@ class ContextHelpDialog(tk.Toplevel):
         self.configure(bg=palette.bg)
         self.geometry("560x500")
         self.minsize(460, 380)
-        self.transient(parent)
+        self.transient(parent.winfo_toplevel())
         self.grab_set()
 
         outer = ttk.Frame(self, style="TFrame", padding=18)
@@ -917,7 +1012,7 @@ class OnboardingDialog(tk.Toplevel):
     SLIDES: tuple[tuple[str, str, str, str], ...] = (
         (
             "shield",
-            "Welcome to File Organizer",
+            f"Welcome to {PRODUCT_NAME}",
             "Organize cluttered folders safely, offline, and without losing data.",
             "Every operation stays 100% on your computer — no cloud, no account, and "
             "no third-party runtime dependencies. Existing files are never overwritten.",
@@ -960,11 +1055,11 @@ class OnboardingDialog(tk.Toplevel):
         on_finish: Callable[[str | None], None] | None = None,
     ) -> None:
         super().__init__(parent)
-        self.title("Quick Tour — Python File Organizer")
+        self.title(f"Quick Tour — {PRODUCT_FULL_NAME}")
         self.configure(bg=palette.bg)
         self.geometry("560x410")
         self.resizable(False, False)
-        self.transient(parent)
+        self.transient(parent.winfo_toplevel())
         self.grab_set()
 
         self._palette = palette
@@ -1110,11 +1205,11 @@ class AboutDialog(tk.Toplevel):
         on_open_logs: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
-        self.title("About Python File Organizer")
+        self.title(f"About {PRODUCT_FULL_NAME}")
         self.configure(bg=palette.bg)
         self.geometry("500x400")
         self.resizable(False, False)
-        self.transient(parent)
+        self.transient(parent.winfo_toplevel())
         self.grab_set()
 
         outer = tk.Frame(self, bg=palette.bg, padx=24, pady=20)
@@ -1135,10 +1230,10 @@ class AboutDialog(tk.Toplevel):
 
         ht = tk.Frame(header, bg=palette.bg)
         ht.pack(side="left", fill="x")
-        ttk.Label(ht, text="Python File Organizer", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(ht, text=f"Version {version}  \u2022  MIT License", style="Subtitle.TLabel").pack(
-            anchor="w"
-        )
+        ttk.Label(ht, text=PRODUCT_FULL_NAME, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            ht, text=f"Version {version}  \u2022  {PRODUCT_LICENSE}", style="Subtitle.TLabel"
+        ).pack(anchor="w")
 
         card = tk.Frame(
             outer,
@@ -1204,8 +1299,13 @@ def show_context_help(
     *,
     on_open_article: Callable[[str], None] | None = None,
 ) -> None:
+    try:
+        prev_focus = parent.focus_get()
+    except tk.TclError:
+        prev_focus = None
     dialog = ContextHelpDialog(parent, palette, entry, on_open_article=on_open_article)
     parent.wait_window(dialog)
+    _restore_focus(prev_focus)
 
 
 def show_onboarding(
@@ -1214,8 +1314,13 @@ def show_onboarding(
     *,
     on_finish: Callable[[str | None], None] | None = None,
 ) -> bool:
+    try:
+        prev_focus = parent.focus_get()
+    except tk.TclError:
+        prev_focus = None
     dialog = OnboardingDialog(parent, palette, on_finish=on_finish)
     parent.wait_window(dialog)
+    _restore_focus(prev_focus)
     return dialog.completed
 
 
@@ -1229,6 +1334,10 @@ def show_about(
     platform_undo_supported: bool,
     on_open_logs: Callable[[], None] | None = None,
 ) -> None:
+    try:
+        prev_focus = parent.focus_get()
+    except tk.TclError:
+        prev_focus = None
     dialog = AboutDialog(
         parent,
         palette,
@@ -1239,6 +1348,7 @@ def show_about(
         on_open_logs=on_open_logs,
     )
     parent.wait_window(dialog)
+    _restore_focus(prev_focus)
 
 
 __all__ = [

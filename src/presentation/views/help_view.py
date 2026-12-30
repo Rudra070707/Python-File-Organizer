@@ -109,7 +109,7 @@ class HelpView(ttk.Frame):
         self._list_wrap = list_wrap
         self.article_listbox = tk.Listbox(
             list_wrap,
-            width=36,
+            width=44,
             activestyle="none",
             selectmode="browse",
             bd=0,
