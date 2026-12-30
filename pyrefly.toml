@@ -1,0 +1,6 @@
+# Project-local Pyrefly configuration for Python File Organizer (dev-only).
+# Run: .\.venv\Scripts\python.exe -m pyrefly check --config pyrefly.toml
+
+project-includes = ["src"]
+search-path = ["src"]
+python-version = "3.11"

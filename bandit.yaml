@@ -1,0 +1,21 @@
+# Project-local Bandit configuration for Python File Organizer (dev-only).
+# Run: .\.venv\Scripts\python.exe -m bandit -c bandit.yaml -r src
+# Policy: Do NOT suppress findings blindly; review and document intentional findings.
+
+exclude_dirs:
+  - tests
+  - .venv
+  - build
+  - dist
+  - artifacts
+  - engineering-toolkit-audit
+  - engineering-toolkit-implementation
+  - engineering-toolkit-validation
+  - engineering-phase3-final
+  - engineering-phase3.5-final
+  - engineering-phase4-final
+  - engineering-ordinex-transformation
+  - .agents
+  - tools
+
+skips: []

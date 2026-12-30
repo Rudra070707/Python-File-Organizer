@@ -16,15 +16,41 @@ env/
 .coverage
 htmlcov/
 
-# IDE
+# Static analysis & property-testing caches
+
+.ruff_cache/
+.pyrefly_cache/
+.hypothesis/
+
+# IDE / editor temporary files
 
 .vscode/
 .idea/
+*.swp
+*.swo
 
-# PyInstaller
+# PyInstaller / packaging metadata
 
 build/
 dist/
+*.egg-info/
+
+# Local environment files & accidental partial uv lockfile
+
+.env
+.env.*
+# Prevent accidental partial lockfiles created by `uv run` without `--no-project`.
+# Remove this line only if the project intentionally adopts uv.lock with full CI sync.
+uv.lock
+
+# Local logs, security reports & temporary GUI smoke artifacts
+
+*.log
+bandit-report.json
+gui-smoke-*.json
+pfo_gui_smoke_*/
+/tmp/
+/temp/
 
 # OS
 
@@ -35,3 +61,26 @@ Thumbs.db
 
 *.zip
 artifacts/
+
+# Local-only engineering phase reports (preserved on disk, excluded from public repo)
+
+/engineering-toolkit-audit/
+/engineering-toolkit-implementation/
+/engineering-toolkit-validation/
+/engineering-phase3-final/
+/engineering-phase3.5-final/
+/engineering-phase4-final/
+/engineering-ordinex-transformation/
+
+# Local-only generic Skill Vault copies (4 custom PFO skills remain eligible for GitHub)
+
+/.agents/skills/architecture-patterns/
+/.agents/skills/code-refactoring-refactor-clean/
+/.agents/skills/debugging-strategies/
+/.agents/skills/error-handling-patterns/
+/.agents/skills/git-advanced-workflows/
+/.agents/skills/python-performance-optimization/
+/.agents/skills/python-testing-patterns/
+/.agents/skills/security-scanning-security-sast/
+/.agents/skills/ui-visual-validator/
+/.agents/skills/uv-package-manager/

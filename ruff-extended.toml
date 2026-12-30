@@ -1,0 +1,14 @@
+# Non-destructive Ruff evaluation config extending pyproject.toml.
+# Existing CI runs `ruff check .` against pyproject.toml unchanged.
+# Use this file explicitly to evaluate S, PERF, PTH, and RUF findings:
+#   .\.venv\Scripts\python.exe -m ruff check --config ruff-extended.toml src
+
+extend = "pyproject.toml"
+
+[lint]
+extend-select = [
+    "S",
+    "PERF",
+    "PTH",
+    "RUF",
+]
