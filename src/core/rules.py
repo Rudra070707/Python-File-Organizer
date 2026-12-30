@@ -454,7 +454,8 @@ class RulesConfig:
             seen_ids.add(rule.rule_id)
 
             if rule.action is RuleAction.INCLUDE:
-                assert rule.target_category is not None
+                if rule.target_category is None:
+                    raise ValueError(f"Include rule {rule.name!r} requires target_category.")
                 if rule.target_category not in allowed:
                     raise ValueError(
                         f"Rule {rule.name!r} references unknown category {rule.target_category!r}."
@@ -466,7 +467,8 @@ class RulesConfig:
                     and rule.min_size_bytes is None
                     and rule.max_size_bytes is None
                 ):
-                    assert rule.pattern is not None
+                    if rule.pattern is None:
+                        raise ValueError(f"Extension rule {rule.name!r} requires a pattern.")
                     ext_key = (
                         rule.pattern if rule.case_sensitive else rule.pattern.casefold(),
                         rule.case_sensitive,
@@ -590,7 +592,8 @@ def _match_compiled_rule(
             else file_ext_folded == folded_pattern
         )
 
-    assert rule.pattern is not None and folded_pattern is not None
+    if rule.pattern is None or folded_pattern is None:
+        raise ValueError(f"Rule {rule.name!r} ({rtype.value}) requires a non-empty pattern.")
     if rtype is RuleType.FILENAME_EXACT:
         return filename == rule.pattern if rule.case_sensitive else folded_name == folded_pattern
     if rtype is RuleType.FILENAME_CONTAINS:
@@ -819,7 +822,8 @@ class CompiledRuleSet:
                     matched_rule_priority=winning_priority,
                 )
             winner = winning_matches[0]
-            assert winner.target_category is not None
+            if winner.target_category is None:
+                raise ValueError(f"Winning include rule {winner.name!r} has no target_category.")
             return RuleMatchResult(
                 outcome="custom_include",
                 category=winner.target_category,

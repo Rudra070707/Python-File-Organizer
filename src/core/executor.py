@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import threading
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -680,7 +679,7 @@ def organize_folder(folder: PathLike) -> list[MoveRecord]:
                 }
             )
 
-    except (OSError, shutil.Error):
+    except OSError:
         # Restore every move completed before the failure, treating the
         # explicitly selected folder as the trusted boundary.
         _rollback_moves(moved_files, root=folder)

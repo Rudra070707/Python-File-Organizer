@@ -95,7 +95,8 @@ class RulesService:
             self._store = store
         else:
             paths = get_app_data_paths(base_dir)
-            assert paths.rules_file is not None
+            if paths.rules_file is None:
+                raise StorageError("Rules storage path is not configured.")
             self._store = AtomicJsonStore(
                 paths.rules_file,
                 schema_version=RULES_SCHEMA_VERSION,
@@ -163,7 +164,7 @@ class RulesService:
 
     def load(self) -> RulesConfig:
         """Load and validate custom rules from disk under ``self._lock``."""
-        log_event: tuple[int, str, dict[str, object]] | None = None
+        log_event: tuple[int, str, bool] | None = None
         with self._lock:
             try:
                 raw = self._store.load()
@@ -185,7 +186,7 @@ class RulesService:
                 log_event = (
                     logging.WARNING,
                     "rules_corrupt_recovered",
-                    {"backup_created": error.backup_path is not None},
+                    error.backup_path is not None,
                 )
                 result = defaults
             except StorageError:
@@ -215,7 +216,7 @@ class RulesService:
                         log_event = (
                             logging.WARNING,
                             "rules_invalid_values_recovered",
-                            {"backup_created": backup is not None},
+                            backup is not None,
                         )
                         result = defaults
                     else:
@@ -223,8 +224,8 @@ class RulesService:
                         result = config
 
         if log_event is not None:
-            level, event_name, fields = log_event
-            safe_log(self._logger, level, event_name, **fields)
+            level, event_name, backup_created = log_event
+            safe_log(self._logger, level, event_name, backup_created=backup_created)
         return result
 
     def save(self, config: RulesConfig) -> RulesConfig:

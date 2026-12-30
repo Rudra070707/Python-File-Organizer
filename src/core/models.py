@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -129,9 +129,9 @@ class OperationCancelledError(RuntimeError):
         message: str,
         *,
         phase: OperationPhase,
-        moved_files: tuple[Mapping[str, object], ...] | list[Mapping[str, object]] = (),
-        restored_files: tuple[Mapping[str, object], ...] | list[Mapping[str, object]] = (),
-        unrestored_files: tuple[Mapping[str, object], ...] | list[Mapping[str, object]] = (),
+        moved_files: Sequence[Mapping[str, object]] = (),
+        restored_files: Sequence[Mapping[str, object]] = (),
+        unrestored_files: Sequence[Mapping[str, object]] = (),
     ) -> None:
         super().__init__(message)
         if not isinstance(phase, OperationPhase):

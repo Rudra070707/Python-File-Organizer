@@ -19,7 +19,6 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
-import shutil
 import stat
 from collections.abc import Mapping
 from pathlib import Path
@@ -1292,29 +1291,29 @@ def _no_clobber_move(
         src_stat_after = os.lstat(source)
     except OSError as error:
         raise OSError(f"Could not verify linked files before removal: {source}") from error
+    else:
+        if (
+            _is_link_or_junction(source)
+            or _is_link_or_junction(destination)
+            or src_stat_after.st_dev != src_stat_before.st_dev
+            or src_stat_after.st_ino != src_stat_before.st_ino
+            or dst_stat.st_dev != src_stat_after.st_dev
+            or dst_stat.st_ino != src_stat_after.st_ino
+            or (
+                expected_identity is not None
+                and not _matches_expected_identity(src_stat_after, expected_identity)
+            )
+        ):
+            # Preserve both entries if identity cannot be confirmed.
+            raise OSError(f"Source or destination changed during move: {source}")
 
-    if (
-        _is_link_or_junction(source)
-        or _is_link_or_junction(destination)
-        or src_stat_after.st_dev != src_stat_before.st_dev
-        or src_stat_after.st_ino != src_stat_before.st_ino
-        or dst_stat.st_dev != src_stat_after.st_dev
-        or dst_stat.st_ino != src_stat_after.st_ino
-        or (
-            expected_identity is not None
-            and not _matches_expected_identity(src_stat_after, expected_identity)
-        )
-    ):
-        # Preserve both entries if identity cannot be confirmed.
-        raise OSError(f"Source or destination changed during move: {source}")
+        try:
+            os.unlink(source)
+        except OSError:
+            _unlink_if_same_file(destination, dst_stat.st_dev, dst_stat.st_ino)
+            raise
 
-    try:
-        os.unlink(source)
-    except OSError:
-        _unlink_if_same_file(destination, dst_stat.st_dev, dst_stat.st_ino)
-        raise
-
-    return _stat_to_identity_tuple(dst_stat)
+        return _stat_to_identity_tuple(dst_stat)
 
 
 def _move_file(
@@ -1478,5 +1477,5 @@ def _restore_single_move(
             _no_clobber_move(destination, source)
         return True
 
-    except (OSError, shutil.Error):
+    except OSError:
         return False

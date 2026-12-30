@@ -347,7 +347,10 @@ class QuarantineService:
         )
         items: list[QuarantinePlanItem] = []
         for group, entry in plan_items_raw:
-            assert entry.identity is not None
+            if entry.identity is None:
+                raise QuarantineValidationError(
+                    f"Selected entry is missing verified file identity: {entry.filename}"
+                )
             dest_name = _unique_quarantine_name(entry.filename, used_names)
             dest_path = op_dir / dest_name
             items.append(
@@ -642,7 +645,13 @@ class QuarantineService:
                             "Quarantine cancelled before moving any files.",
                             phase=OperationPhase.EXECUTING,
                         )
-                    assert execution_error is not None
+                    if execution_error is None:
+                        raise QuarantineExecutionError(
+                            "Quarantine failed before moving any files due to an unknown error.",
+                            operation_id=plan.operation_id,
+                            status=QuarantineStatus.FAILED,
+                            journal_retained=False,
+                        )
                     if not isinstance(execution_error, Exception):
                         raise execution_error
                     raise QuarantineExecutionError(

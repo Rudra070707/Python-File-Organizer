@@ -45,6 +45,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 if __package__ and "." in __package__:
+    from ..brand import QUARANTINE_DIR_NAME
     from ..core import planner as _planner
     from ..core import rules as _rules
     from ..core import safe_fs as _safe_fs
@@ -71,6 +72,7 @@ if __package__ and "." in __package__:
     )
     from ..infrastructure.logging_setup import redact_path, safe_log
 else:
+    from brand import QUARANTINE_DIR_NAME
     from core import planner as _planner
     from core import rules as _rules
     from core import safe_fs as _safe_fs
@@ -141,10 +143,10 @@ def _open_candidate_no_follow(path: Path) -> int:
     """
     if os.name == "nt":
         return _safe_fs._open_source_windows_no_follow(path, for_rename=False)
-    o_nofollow = getattr(os, "O_NOFOLLOW", None)
-    if o_nofollow is None:
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not isinstance(o_nofollow, int) or o_nofollow == 0:
         raise OSError(f"Platform does not support O_NOFOLLOW safe opening for: {path}")
-    flags = os.O_RDONLY | o_nofollow | getattr(os, "O_BINARY", 0)
+    flags = os.O_RDONLY | o_nofollow | int(getattr(os, "O_BINARY", 0))
     return os.open(path, flags)
 
 
@@ -840,7 +842,7 @@ class DuplicateService:
 
                         seen_entries += 1
                         entry_name = entry.name
-                        if entry_name == ".file_organizer_quarantine":
+                        if entry_name == QUARANTINE_DIR_NAME:
                             directories_skipped += 1
                             root_dirs_skipped += 1
                             record_dir_outcome(
@@ -1483,14 +1485,8 @@ class DuplicateService:
         """Hash one candidate strictly without following links, verifying identity continuity."""
         ext = _extension_label(filename)
 
-        # 1. Pre-open no-follow identity capture.
+        # 1. Pre-open no-follow identity capture (single lstat covers symlink + NTFS reparse tags).
         try:
-            if _safe_fs._is_link_or_junction(path):
-                return (
-                    None,
-                    "skipped",
-                    f"Skipped symlink or junction during candidate verification: {filename}",
-                )
             pre_stat = os.lstat(path)
         except FileNotFoundError:
             return (
@@ -1714,24 +1710,8 @@ class DuplicateService:
                 with contextlib.suppress(OSError):
                     os.close(fd)
 
-        # 5. Post-close path identity verification.
+        # 5. Post-close path identity verification (single lstat covers symlink + NTFS reparse tags).
         try:
-            if _safe_fs._is_link_or_junction(path):
-                return (
-                    DuplicateFileEntry(
-                        path=str(path),
-                        filename=filename,
-                        size_bytes=expected_size,
-                        extension=ext,
-                        status=DuplicateEntryStatus.UNSTABLE,
-                        status_detail="Path became a symlink or junction during hashing.",
-                        source_root=source_root,
-                        relative_path=relative_path,
-                        found_recursively=found_recursively,
-                    ),
-                    "unstable",
-                    f"Path replaced by link/junction during hashing: {filename}",
-                )
             post_stat = os.lstat(path)
         except OSError:
             return (
@@ -1750,9 +1730,24 @@ class DuplicateService:
                 f"File disappeared after hashing (excluded from groups): {filename}",
             )
 
-        if _planner._is_reparse_or_link_stat(post_stat) or not _safe_fs._matches_expected_identity(
-            post_stat, pre_identity
-        ):
+        if _planner._is_reparse_or_link_stat(post_stat):
+            return (
+                DuplicateFileEntry(
+                    path=str(path),
+                    filename=filename,
+                    size_bytes=expected_size,
+                    extension=ext,
+                    status=DuplicateEntryStatus.UNSTABLE,
+                    status_detail="Path became a symlink or junction during hashing.",
+                    source_root=source_root,
+                    relative_path=relative_path,
+                    found_recursively=found_recursively,
+                ),
+                "unstable",
+                f"Path replaced by link/junction during hashing: {filename}",
+            )
+
+        if not _safe_fs._matches_expected_identity(post_stat, pre_identity):
             return (
                 DuplicateFileEntry(
                     path=str(path),

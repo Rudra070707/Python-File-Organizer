@@ -25,6 +25,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+if __package__ and "." in __package__:
+    from ..brand import MUTEX_PREFIX as _MUTEX_PREFIX
+else:
+    from brand import MUTEX_PREFIX as _MUTEX_PREFIX
+
 from .storage import PathLike
 
 TOKEN_QUERY = 0x0008
@@ -42,7 +47,6 @@ WAIT_TIMEOUT = 0x00000102
 WAIT_FAILED = 0xFFFFFFFF
 
 _DIGEST_HEX_LEN = 32
-_MUTEX_PREFIX = "Global\\PythonFileOrganizer"
 
 
 class SingleInstanceStatus(StrEnum):

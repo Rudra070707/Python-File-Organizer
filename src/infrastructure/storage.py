@@ -21,13 +21,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 if __package__ and "." in __package__:
+    from ..brand import APP_DATA_DIR_NAME as APP_DIR_NAME
+    from ..brand import LOG_FILE_NAME
     from ..core import safe_fs
 else:
+    from brand import APP_DATA_DIR_NAME as APP_DIR_NAME
+    from brand import LOG_FILE_NAME
     from core import safe_fs
 
 PathLike = str | Path
 
-APP_DIR_NAME = "FileOrganizer"
 DEFAULT_MAX_JSON_BYTES = 5 * 1024 * 1024  # 5 MiB
 
 
@@ -116,9 +119,10 @@ def resolve_app_data_dir(base_dir: PathLike | None = None) -> Path:
         home = Path.home()
     except RuntimeError as error:
         raise StorageError("Could not resolve user home directory for app data.") from error
-    if not home.is_absolute() or "\x00" in str(home):
-        raise StorageError("Resolved user home directory is invalid.")
-    return home / ".local" / "share" / APP_DIR_NAME
+    else:
+        if not home.is_absolute() or "\x00" in str(home):
+            raise StorageError("Resolved user home directory is invalid.")
+        return home / ".local" / "share" / APP_DIR_NAME
 
 
 def get_app_data_paths(base_dir: PathLike | None = None) -> AppDataPaths:
@@ -136,7 +140,7 @@ def get_app_data_paths(base_dir: PathLike | None = None) -> AppDataPaths:
         logs_dir=logs_dir,
         settings_file=settings_dir / "settings.json",
         history_file=history_dir / "history.json",
-        log_file=logs_dir / "file-organizer.log",
+        log_file=logs_dir / LOG_FILE_NAME,
         rules_dir=rules_dir,
         rules_file=rules_dir / "rules.json",
         profiles_dir=profiles_dir,

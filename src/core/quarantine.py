@@ -15,9 +15,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+if __package__ and "." in __package__:
+    from ..brand import QUARANTINE_DIR_NAME
+else:
+    from brand import QUARANTINE_DIR_NAME
+
 from .models import SourceIdentity
 
-QUARANTINE_DIR_NAME = ".file_organizer_quarantine"
 QUARANTINE_OPERATION_TYPE = "duplicate_quarantine"
 
 

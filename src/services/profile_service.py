@@ -214,7 +214,8 @@ class ProfileService:
             default_journal = self._store.path.parent / "profiles.apply_journal.json"
         else:
             paths = get_app_data_paths(base_dir)
-            assert paths.profiles_file is not None
+            if paths.profiles_file is None:
+                raise StorageError("Profiles storage path is not configured.")
             self._store = AtomicJsonStore(
                 paths.profiles_file,
                 schema_version=PROFILE_SCHEMA_VERSION,
@@ -452,7 +453,7 @@ class ProfileService:
 
     def load(self) -> ProfilesStoreData:
         """Load and validate saved profiles from disk under ``self._lock``."""
-        log_event: tuple[int, str, dict[str, object]] | None = None
+        log_event: tuple[int, str, bool] | None = None
         with self._lock:
             try:
                 raw = self._store.load()
@@ -473,7 +474,7 @@ class ProfileService:
                 log_event = (
                     logging.WARNING,
                     "profiles_corrupt_recovered",
-                    {"backup_created": error.backup_path is not None},
+                    error.backup_path is not None,
                 )
                 result = empty
             except StorageError:
@@ -504,7 +505,7 @@ class ProfileService:
                         log_event = (
                             logging.WARNING,
                             "profiles_invalid_values_recovered",
-                            {"backup_created": backup is not None},
+                            backup is not None,
                         )
                         result = empty
                     else:
@@ -512,8 +513,8 @@ class ProfileService:
                         result = data
 
         if log_event is not None:
-            level, event_name, fields = log_event
-            safe_log(self._logger, level, event_name, **fields)
+            level, event_name, backup_created = log_event
+            safe_log(self._logger, level, event_name, backup_created=backup_created)
         return result
 
     def list_profiles(self) -> tuple[OrganizationProfile, ...]:

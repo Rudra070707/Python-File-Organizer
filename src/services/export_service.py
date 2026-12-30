@@ -40,6 +40,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 if __package__ and "." in __package__:
+    from ..brand import EXPORT_FORMAT
     from ..core import safe_fs
     from ..core.analytics import AnalyticsResult
     from ..core.duplicates import DuplicateScanResult
@@ -48,6 +49,7 @@ if __package__ and "." in __package__:
     from ..infrastructure.storage import PathLike, StorageError, _validate_storage_file_path
     from .history_service import OperationRecord
 else:
+    from brand import EXPORT_FORMAT
     from core import safe_fs
     from core.analytics import AnalyticsResult
     from core.duplicates import DuplicateScanResult
@@ -56,7 +58,6 @@ else:
     from infrastructure.storage import PathLike, StorageError, _validate_storage_file_path
     from services.history_service import OperationRecord
 
-EXPORT_FORMAT = "python-file-organizer-export"
 EXPORT_SCHEMA_VERSION = 1
 _FORMULA_PREFIXES = ("=", "+", "-", "@")
 _MAX_BACKUP_NAME_ATTEMPTS = 8
@@ -388,7 +389,7 @@ def capture_export_target_identity(target_path: PathLike) -> DestinationIdentity
         raise ExportDestinationChangedError(
             f"Export destination no longer exists: {safe_target}"
         ) from error
-    except (StorageError, ExportDestinationChangedError):
+    except StorageError:
         raise
     except OSError as error:
         raise StorageError(f"Could not inspect export destination {safe_target}: {error}") from (
@@ -581,7 +582,10 @@ def atomic_write_export(
                 committed = True
                 return safe_target
 
-            assert expected_destination_identity is not None
+            if expected_destination_identity is None:
+                raise StorageError(
+                    f"Missing destination file identity for authorized overwrite: {safe_target}"
+                )
             if safe_fs._is_link_or_junction(safe_target):
                 raise StorageError(f"Refusing to overwrite symlink or junction: {safe_target}")
             if safe_fs._entry_exists_strict(safe_target) and safe_target.is_dir():
@@ -1099,7 +1103,7 @@ def build_duplicates_json_envelope(
     for group in result.groups:
         member_dicts: list[dict[str, object]] = []
         for entry in group.files:
-            rec = {
+            rec: dict[str, object] = {
                 "group_id": group.group_id,
                 "sha256": group.sha256,
                 "filename": entry.filename,

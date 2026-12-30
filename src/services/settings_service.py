@@ -34,7 +34,13 @@ else:
     )
 
 SETTINGS_SCHEMA_VERSION = 1
-_UNSET = object()
+
+
+class _UnsetType:
+    """Unique sentinel type distinguishing omitted update parameters from ``None``."""
+
+
+_UNSET = _UnsetType()
 
 
 class ThemePreference(StrEnum):
@@ -300,34 +306,48 @@ class SettingsService:
     def update(
         self,
         *,
-        last_folder: str | None | object = _UNSET,
-        duplicate_strategy: DuplicateStrategy | object = _UNSET,
-        theme: ThemePreference | object = _UNSET,
-        reduced_motion: bool | object = _UNSET,
-        onboarding_completed: bool | object = _UNSET,
-        onboarding_steps: tuple[str, ...] | list[str] | object = _UNSET,
+        last_folder: str | _UnsetType | None = _UNSET,
+        duplicate_strategy: DuplicateStrategy | _UnsetType = _UNSET,
+        theme: ThemePreference | _UnsetType = _UNSET,
+        reduced_motion: bool | _UnsetType = _UNSET,
+        onboarding_completed: bool | _UnsetType = _UNSET,
+        onboarding_steps: tuple[str, ...] | list[str] | _UnsetType = _UNSET,
     ) -> AppSettings:
         """Create, validate, and atomically save an updated ``AppSettings``."""
+        new_last_folder = (
+            self._current.last_folder if isinstance(last_folder, _UnsetType) else last_folder
+        )
+        new_strategy = (
+            self._current.duplicate_strategy
+            if isinstance(duplicate_strategy, _UnsetType)
+            else duplicate_strategy
+        )
+        new_theme = self._current.theme if isinstance(theme, _UnsetType) else theme
+        new_reduced_motion = (
+            self._current.reduced_motion
+            if isinstance(reduced_motion, _UnsetType)
+            else reduced_motion
+        )
+        new_onboarding_completed = (
+            self._current.onboarding_completed
+            if isinstance(onboarding_completed, _UnsetType)
+            else onboarding_completed
+        )
+        new_onboarding_steps = (
+            self._current.onboarding_steps
+            if isinstance(onboarding_steps, _UnsetType)
+            else (
+                tuple(onboarding_steps) if isinstance(onboarding_steps, list) else onboarding_steps
+            )
+        )
         updated = AppSettings(
             schema_version=SETTINGS_SCHEMA_VERSION,
-            last_folder=self._current.last_folder if last_folder is _UNSET else last_folder,  # type: ignore[arg-type]
-            duplicate_strategy=(
-                self._current.duplicate_strategy
-                if duplicate_strategy is _UNSET
-                else duplicate_strategy  # type: ignore[arg-type]
-            ),
-            theme=self._current.theme if theme is _UNSET else theme,  # type: ignore[arg-type]
-            reduced_motion=(
-                self._current.reduced_motion if reduced_motion is _UNSET else reduced_motion  # type: ignore[arg-type]
-            ),
-            onboarding_completed=(
-                self._current.onboarding_completed
-                if onboarding_completed is _UNSET
-                else onboarding_completed  # type: ignore[arg-type]
-            ),
-            onboarding_steps=(
-                self._current.onboarding_steps if onboarding_steps is _UNSET else onboarding_steps  # type: ignore[arg-type]
-            ),
+            last_folder=new_last_folder,
+            duplicate_strategy=new_strategy,
+            theme=new_theme,
+            reduced_motion=new_reduced_motion,
+            onboarding_completed=new_onboarding_completed,
+            onboarding_steps=new_onboarding_steps,
         )
         return self.save(updated)
 
