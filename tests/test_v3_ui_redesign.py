@@ -507,6 +507,37 @@ class TestV3AppIntegration(unittest.TestCase):
                 self.assertEqual(
                     app.dashboard_view.kpi_space._hint_var.get(), "Moved to quarantine"
                 )
+
+                # Undone quarantine moves must not inflate quarantined_bytes.
+                q_undone = OperationRecord(
+                    operation_id="quarantine-002",
+                    timestamp="2026-12-26T00:02:00+00:00",
+                    root_folder=data_dir,
+                    root_identity=FolderIdentity(dev=1, ino=2),
+                    status=HistoryOperationStatus.COMPLETED,
+                    operation_type=QUARANTINE_OPERATION_TYPE,
+                    undo_status=UndoStatus.UNDONE,
+                    moves=(
+                        MovedFileRecord(
+                            source=str(Path(data_dir) / "restored_dup.bin"),
+                            destination=str(
+                                Path(data_dir) / ".file_organizer_quarantine" / "restored_dup.bin"
+                            ),
+                            category="Duplicates",
+                            size_bytes=4096,
+                            undone=True,
+                            destination_identity=SourceIdentity(
+                                dev=1, ino=5, size_bytes=4096, mtime_ns=3
+                            ),
+                        ),
+                    ),
+                )
+                app._history_cache = {q_undone.operation_id: q_undone}
+                u_stats = app._compute_dashboard_stats()
+                self.assertEqual(u_stats.files_organized, 0)
+                self.assertEqual(u_stats.quarantined_bytes, 0)
+                self.assertEqual(u_stats.recent_activities[0].kind_label, "Quarantine")
+                self.assertEqual(u_stats.recent_activities[0].status_label, "Undone")
             finally:
                 self._teardown(root, ctx, app)
 
