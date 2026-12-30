@@ -25,7 +25,7 @@ dev = [
 
 [tool.setuptools]
 package-dir = { "" = "src" }
-py-modules = ["gui", "main", "organizer", "version"]
+py-modules = ["brand", "gui", "main", "organizer", "version"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -40,6 +40,16 @@ addopts = "-ra"
 target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
+extend-exclude = [
+    ".agents",
+    "engineering-toolkit-audit",
+    "engineering-toolkit-implementation",
+    "engineering-toolkit-validation",
+    "engineering-phase3-final",
+    "engineering-phase3.5-final",
+    "engineering-phase4-final",
+    "engineering-ordinex-transformation",
+]
 
 [tool.ruff.lint]
 select = [

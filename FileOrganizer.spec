@@ -33,7 +33,17 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[
+        # Dev-only pywin32 (pulled by pywinauto in local .venv) is leaked via
+        # logging.handlers.NTEventLogHandler even though src/ uses RotatingFileHandler only.
+        "pywin32_system32",
+        "pywintypes",
+        "win32api",
+        "win32con",
+        "win32evtlog",
+        "win32evtlogutil",
+        "winerror",
+    ],
     noarchive=False,
     optimize=0,
 )
