@@ -74,7 +74,9 @@ WizardStyle=modern
 LicenseFile=..\LICENSE
 CloseApplications=yes
 RestartApplications=no
-; Single-instance mutex check reminder: CloseApplications handles running exe cleanly.
+; Note: CloseApplications=yes relies on Windows Restart Manager for locked files
+; (not the app's named mutex, which is dynamically hashed per user SID and data dir:
+; Global\PythonFileOrganizer-<sid32>-<dir32>). AppMutex is not set statically.
 VersionInfoVersion={#AppFileVersion}
 VersionInfoProductName={#AppFullName}
 VersionInfoProductVersion={#AppVersion}
