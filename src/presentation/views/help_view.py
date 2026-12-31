@@ -16,7 +16,12 @@ if __package__ and __package__.count(".") >= 2:
         search_articles,
     )
     from ..theme import ThemePalette, get_mono_font, get_ui_font
-    from ..widgets import CardFrame, ViewHeader
+    from ..widgets import (
+        CardFrame,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 else:
     from presentation.help_content import (
         HELP_ARTICLES,
@@ -26,7 +31,12 @@ else:
         search_articles,
     )
     from presentation.theme import ThemePalette, get_mono_font, get_ui_font
-    from presentation.widgets import CardFrame, ViewHeader
+    from presentation.widgets import (
+        CardFrame,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 
 
 class HelpView(ttk.Frame):
@@ -189,6 +199,20 @@ class HelpView(ttk.Frame):
             with contextlib.suppress(tk.TclError):
                 # Tcl may already have torn down the variable during root destruction.
                 self.search_var.trace_remove("write", trace_id)
+
+    def destroy(self) -> None:
+        """Destroy this view and break descendant ``.master`` reference cycles."""
+        if getattr(self, "_widget_destroyed", False):
+            self._cleanup_traces()
+            return
+        self._widget_destroyed = True
+        self._cleanup_traces()
+        descendants = snapshot_widget_subtree(self)
+        try:
+            super().destroy()
+        finally:
+            detach_destroyed_widget_tree(descendants)
+            self.master = None  # type: ignore[assignment]
 
     @property
     def current_article_id(self) -> str:

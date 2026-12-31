@@ -14,7 +14,13 @@ if __package__ and __package__.count(".") >= 2:
     )
     from ..theme import ThemePalette, get_mono_font
     from ..viewmodels import format_profile_details, format_profile_rows
-    from ..widgets import CardFrame, StatusBanner, ViewHeader
+    from ..widgets import (
+        CardFrame,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 else:
     from core.profiles import (
         ActiveProfileState,
@@ -23,7 +29,13 @@ else:
     )
     from presentation.theme import ThemePalette, get_mono_font
     from presentation.viewmodels import format_profile_details, format_profile_rows
-    from presentation.widgets import CardFrame, StatusBanner, ViewHeader
+    from presentation.widgets import (
+        CardFrame,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 
 
 class ProfilesView(ttk.Frame):
@@ -412,6 +424,18 @@ class ProfilesView(ttk.Frame):
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
         self._sync_buttons()
+
+    def destroy(self) -> None:
+        """Destroy this view and break descendant ``.master`` reference cycles."""
+        if getattr(self, "_widget_destroyed", False):
+            return
+        self._widget_destroyed = True
+        descendants = snapshot_widget_subtree(self)
+        try:
+            super().destroy()
+        finally:
+            detach_destroyed_widget_tree(descendants)
+            self.master = None  # type: ignore[assignment]
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette

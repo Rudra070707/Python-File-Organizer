@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tkinter as tk
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -11,12 +12,26 @@ if __package__ and __package__.count(".") >= 2:
     from ..icons import draw_vector_icon
     from ..theme import ThemePalette, get_ui_font
     from ..viewmodels import format_bytes, format_timestamp
-    from ..widgets import CardFrame, EmptyState, StatCard, ViewHeader
+    from ..widgets import (
+        CardFrame,
+        EmptyState,
+        StatCard,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 else:
     from presentation.icons import draw_vector_icon
     from presentation.theme import ThemePalette, get_ui_font
     from presentation.viewmodels import format_bytes, format_timestamp
-    from presentation.widgets import CardFrame, EmptyState, StatCard, ViewHeader
+    from presentation.widgets import (
+        CardFrame,
+        EmptyState,
+        StatCard,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 
 
 @dataclass(frozen=True)
@@ -425,7 +440,40 @@ class DashboardView(ttk.Frame):
             if x0 <= rx <= x0 + canvas.winfo_width() and y0 <= ry <= y0 + canvas.winfo_height():
                 canvas.yview_scroll(int(-1 * (delta / 120)), "units")
 
-        toplevel.bind("<MouseWheel>", on_wheel, add="+")
+        self._wheel_toplevel: tk.Misc | None = toplevel
+        self._wheel_bind_id: str | None = toplevel.bind("<MouseWheel>", on_wheel, add="+")
+
+    def _unbind_wheel(self) -> None:
+        bind_id = getattr(self, "_wheel_bind_id", None)
+        toplevel = getattr(self, "_wheel_toplevel", None)
+        self._wheel_bind_id = None
+        self._wheel_toplevel = None
+        if bind_id is None or toplevel is None:
+            return
+        with contextlib.suppress(tk.TclError):
+            current = toplevel.bind("<MouseWheel>")
+            if current:
+                remaining = [ln for ln in current.splitlines() if ln.strip() and bind_id not in ln]
+                if remaining:
+                    toplevel.bind("<MouseWheel>", "\n".join(remaining))
+                else:
+                    toplevel.unbind("<MouseWheel>")
+        with contextlib.suppress(tk.TclError):
+            toplevel.deletecommand(bind_id)
+
+    def destroy(self) -> None:
+        """Destroy this view, detach toplevel wheel binding, and break ``.master`` cycles."""
+        if getattr(self, "_widget_destroyed", False):
+            self._unbind_wheel()
+            return
+        self._widget_destroyed = True
+        self._unbind_wheel()
+        descendants = snapshot_widget_subtree(self)
+        try:
+            super().destroy()
+        finally:
+            detach_destroyed_widget_tree(descendants)
+            self.master = None  # type: ignore[assignment]
 
     def _draw_hero_emblem(self, palette: ThemePalette) -> None:
         self._hero_emblem.configure(bg=palette.surface)

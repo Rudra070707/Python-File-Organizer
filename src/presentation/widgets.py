@@ -925,6 +925,35 @@ class EmptyState(tk.Frame):
         self._draw_badge(palette)
 
 
+def snapshot_widget_subtree(root_widget: tk.Misc) -> list[tk.BaseWidget]:
+    """Iteratively snapshot all descendant ``tk.BaseWidget`` instances before destroy."""
+    nodes: list[tk.BaseWidget] = []
+    children = getattr(root_widget, "children", None)
+    if not children:
+        return nodes
+    stack: list[tk.Misc] = list(children.values())
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        obj_id = id(current)
+        if obj_id in seen:
+            continue
+        seen.add(obj_id)
+        if isinstance(current, tk.BaseWidget):
+            nodes.append(current)
+        nested = getattr(current, "children", None)
+        if nested:
+            stack.extend(nested.values())
+    return nodes
+
+
+def detach_destroyed_widget_tree(nodes: list[tk.BaseWidget]) -> None:
+    """Break child-to-parent ``.master`` cycles after ``destroy()`` finishes."""
+    for widget in nodes:
+        widget.master = None  # type: ignore[assignment]
+        widget._tclCommands = None  # type: ignore[attr-defined]
+
+
 __all__ = [
     "CardFrame",
     "CollapsibleSection",
@@ -934,4 +963,6 @@ __all__ = [
     "StatusBanner",
     "StepBar",
     "ViewHeader",
+    "detach_destroyed_widget_tree",
+    "snapshot_widget_subtree",
 ]

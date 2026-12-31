@@ -188,7 +188,7 @@ def enable_windows_dpi_awareness() -> None:
 def apply_ttk_theme(root: tk.Misc, palette: ThemePalette) -> ttk.Style:
     """Configure coherent v3.0 ttk widget styles using the ``clam`` theme engine."""
     style = ttk.Style(root)
-    if "clam" in style.theme_names():
+    if "clam" in style.theme_names() and style.theme_use() != "clam":
         style.theme_use("clam")
 
     ui_font = get_ui_font()

@@ -16,7 +16,14 @@ if __package__ and __package__.count(".") >= 2:
         format_history_selection_summary,
         resolve_history_destination_folder,
     )
-    from ..widgets import CardFrame, EmptyState, StatusBanner, ViewHeader
+    from ..widgets import (
+        CardFrame,
+        EmptyState,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 else:
     from presentation.theme import ThemePalette
     from presentation.viewmodels import (
@@ -25,7 +32,14 @@ else:
         format_history_selection_summary,
         resolve_history_destination_folder,
     )
-    from presentation.widgets import CardFrame, EmptyState, StatusBanner, ViewHeader
+    from presentation.widgets import (
+        CardFrame,
+        EmptyState,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
     from services.history_service import OperationRecord
 
 _HISTORY_FILTERS: tuple[tuple[str, str], ...] = (
@@ -301,6 +315,22 @@ class HistoryView(ttk.Frame):
             with contextlib.suppress(tk.TclError):
                 # Tcl may already have torn down the variable during root destruction.
                 self.search_var.trace_remove("write", trace_id)
+
+    def destroy(self) -> None:
+        """Destroy this view and break descendant ``.master`` reference cycles."""
+        if getattr(self, "_widget_destroyed", False):
+            self._cleanup_traces()
+            self._cancel_detail_sync()
+            return
+        self._widget_destroyed = True
+        self._cleanup_traces()
+        self._cancel_detail_sync()
+        descendants = snapshot_widget_subtree(self)
+        try:
+            super().destroy()
+        finally:
+            detach_destroyed_widget_tree(descendants)
+            self.master = None  # type: ignore[assignment]
 
     def _run_detail_sync(self) -> None:
         self._detail_sync_job = None

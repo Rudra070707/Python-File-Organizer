@@ -11,12 +11,24 @@ if __package__ and __package__.count(".") >= 2:
     from ...core.models import DuplicateStrategy
     from ...services.settings_service import AppSettings, ThemePreference
     from ..theme import ThemePalette
-    from ..widgets import CardFrame, StatusBanner, ViewHeader
+    from ..widgets import (
+        CardFrame,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 else:
     from brand import PRODUCT_NAME
     from core.models import DuplicateStrategy
     from presentation.theme import ThemePalette
-    from presentation.widgets import CardFrame, StatusBanner, ViewHeader
+    from presentation.widgets import (
+        CardFrame,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
     from services.settings_service import AppSettings, ThemePreference
 
 
@@ -260,6 +272,18 @@ class SettingsView(ttk.Frame):
 
     def show_feedback(self, message: str, *, kind: str = "info") -> None:
         self.banner.set_message(message, kind=kind)
+
+    def destroy(self) -> None:
+        """Destroy this view and break descendant ``.master`` reference cycles."""
+        if getattr(self, "_widget_destroyed", False):
+            return
+        self._widget_destroyed = True
+        descendants = snapshot_widget_subtree(self)
+        try:
+            super().destroy()
+        finally:
+            detach_destroyed_widget_tree(descendants)
+            self.master = None  # type: ignore[assignment]
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette

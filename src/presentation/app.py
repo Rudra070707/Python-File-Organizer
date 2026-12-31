@@ -3237,7 +3237,9 @@ class FileOrganizerV2App:
             self.refresh_history()
 
     def close_application(self) -> None:
-        if self._active_op is not None:
+        if getattr(self, "_closing", False):
+            return
+        if getattr(self, "_active_op", None) is not None:
             show_warning(
                 self.root,
                 "Operation In Progress",
@@ -3245,13 +3247,25 @@ class FileOrganizerV2App:
             )
             return
         self._closing = True
-        self.animation.dispose()
-        if self._poll_job is not None:
+        toast = getattr(self, "toast", None)
+        if toast is not None:
+            toast.hide()
+        animation = getattr(self, "animation", None)
+        if animation is not None:
+            animation.dispose()
+        poll_job = getattr(self, "_poll_job", None)
+        if poll_job is not None:
             with contextlib.suppress(tk.TclError):
-                self.root.after_cancel(self._poll_job)
+                self.root.after_cancel(poll_job)
             self._poll_job = None
-        safe_log(self.logger, logging.INFO, "app_shutdown")
-        self.root.destroy()
+        logger = getattr(self, "logger", None)
+        if logger is not None:
+            safe_log(logger, logging.INFO, "app_shutdown")
+        for view in list(getattr(self, "views", {}).values()):
+            with contextlib.suppress(tk.TclError):
+                view.destroy()
+        with contextlib.suppress(tk.TclError):
+            self.root.destroy()
 
 
 def _show_startup_dialog(title: str, message: str, *, error: bool = False) -> None:

@@ -27,6 +27,8 @@ if __package__ and __package__.count(".") >= 2:
         StatusBanner,
         StepBar,
         ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
     )
 else:
     from core.models import DuplicateStrategy, OrganizationPlan, PlanEntry
@@ -48,6 +50,8 @@ else:
         StatusBanner,
         StepBar,
         ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
     )
 
 _PREVIEW_FILTERS: tuple[tuple[str, str], ...] = (
@@ -234,7 +238,7 @@ class OrganizeView(ttk.Frame):
             "Open the selected folder in File Explorer (verified directory only).",
             palette_provider=lambda: self._palette,
         )
-        self._organize_tooltip = Tooltip(
+        self._organize_tooltip: Tooltip | None = Tooltip(
             self.organize_button,
             "Move ready files safely using no-clobber atomic operations.",
             palette_provider=lambda: self._palette,
@@ -431,6 +435,21 @@ class OrganizeView(ttk.Frame):
             with contextlib.suppress(tk.TclError):
                 # Tcl may already have torn down the variable during root destruction.
                 self.search_var.trace_remove("write", trace_id)
+
+    def destroy(self) -> None:
+        """Destroy this view and break descendant ``.master`` and tooltip reference cycles."""
+        if getattr(self, "_widget_destroyed", False):
+            self._cleanup_traces()
+            return
+        self._widget_destroyed = True
+        self._cleanup_traces()
+        descendants = snapshot_widget_subtree(self)
+        try:
+            super().destroy()
+        finally:
+            self._organize_tooltip = None
+            detach_destroyed_widget_tree(descendants)
+            self.master = None  # type: ignore[assignment]
 
     @property
     def empty_state_kind(self) -> str | None:
@@ -837,20 +856,21 @@ class OrganizeView(ttk.Frame):
             state="normal" if (not busy and has_folder and has_actionable) else "disabled"
         )
         self.cancel_button.configure(state="normal" if (busy and cancellable) else "disabled")
-        if busy:
-            self._organize_tooltip.set_text(
-                "An operation is currently running. Wait or click Cancel."
-            )
-        elif not has_folder:
-            self._organize_tooltip.set_text("Select a folder first using Browse...")
-        elif not has_actionable:
-            self._organize_tooltip.set_text(
-                "No files are currently ready to move. Check preview or Refresh."
-            )
-        else:
-            self._organize_tooltip.set_text(
-                "Move ready files safely using no-clobber atomic operations."
-            )
+        if self._organize_tooltip is not None:
+            if busy:
+                self._organize_tooltip.set_text(
+                    "An operation is currently running. Wait or click Cancel."
+                )
+            elif not has_folder:
+                self._organize_tooltip.set_text("Select a folder first using Browse...")
+            elif not has_actionable:
+                self._organize_tooltip.set_text(
+                    "No files are currently ready to move. Check preview or Refresh."
+                )
+            else:
+                self._organize_tooltip.set_text(
+                    "Move ready files safely using no-clobber atomic operations."
+                )
         self._sync_export_buttons()
         self._sync_empty_state()
 

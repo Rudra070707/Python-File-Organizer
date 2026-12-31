@@ -20,7 +20,14 @@ if __package__ and __package__.count(".") >= 2:
         format_percentage,
         format_timestamp,
     )
-    from ..widgets import CardFrame, StatCard, StatusBanner, ViewHeader
+    from ..widgets import (
+        CardFrame,
+        StatCard,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 else:
     from core.analytics import AnalyticsResult, AnalyticsStatus
     from presentation.motion import AnimationManager
@@ -34,7 +41,14 @@ else:
         format_percentage,
         format_timestamp,
     )
-    from presentation.widgets import CardFrame, StatCard, StatusBanner, ViewHeader
+    from presentation.widgets import (
+        CardFrame,
+        StatCard,
+        StatusBanner,
+        ViewHeader,
+        detach_destroyed_widget_tree,
+        snapshot_widget_subtree,
+    )
 
 _CHART_COLORS_LIGHT: tuple[str, ...] = (
     "#2563EB",
@@ -624,6 +638,20 @@ class AnalyticsView(ttk.Frame):
             self._lf_search_trace_id = None
             with contextlib.suppress(tk.TclError):
                 self.lf_search_var.trace_remove("write", lf_trace)
+
+    def destroy(self) -> None:
+        """Destroy this view and break descendant ``.master`` reference cycles."""
+        if getattr(self, "_widget_destroyed", False):
+            self._cleanup_traces()
+            return
+        self._widget_destroyed = True
+        self._cleanup_traces()
+        descendants = snapshot_widget_subtree(self)
+        try:
+            super().destroy()
+        finally:
+            detach_destroyed_widget_tree(descendants)
+            self.master = None  # type: ignore[assignment]
 
     # ================================================================
     # PUBLIC API
