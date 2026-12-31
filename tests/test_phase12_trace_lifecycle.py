@@ -516,6 +516,221 @@ class TestPhase12TraceLifecycle(unittest.TestCase):
             with contextlib.suppress(tk.TclError):
                 root.destroy()
 
+    def test_edge1_pre_destroy_cleanup_then_destroy_is_idempotent(self) -> None:
+        """EDGE1: Explicit cleanup before destroy leaves Destroy handler safe and idempotent."""
+        root = self._new_root()
+        try:
+            for name in self._VIEW_NAMES:
+                with self.subTest(view=name):
+                    view = _build_view(name, root)
+                    view.pack()
+                    root.update_idletasks()
+                    wr_view = weakref.ref(view)
+                    specs = _view_trace_specs(view, name)
+                    saved: list[tuple[tk.StringVar, str, str, str]] = []
+                    for var, attr, _handler_name in specs:
+                        trace_id = getattr(view, attr)
+                        self.assertIsInstance(trace_id, str)
+                        caller_id = var.trace_add("write", lambda *_a: None)
+                        saved.append((var, attr, trace_id, caller_id))
+
+                    # Explicit pre-destroy cleanup must remove view traces immediately.
+                    view._cleanup_traces()  # type: ignore[attr-defined]
+                    for var, attr, trace_id, caller_id in saved:
+                        self.assertIsNone(getattr(view, attr))
+                        self.assertNotIn((("write",), trace_id), var.trace_info())
+                        self.assertIn((("write",), caller_id), var.trace_info())
+
+                    # Destroy fires <Destroy> a second time; must stay safe and preserve caller trace.
+                    view.destroy()
+                    root.update_idletasks()
+                    for var, attr, trace_id, caller_id in saved:
+                        self.assertIsNone(getattr(view, attr))
+                        self.assertNotIn((("write",), trace_id), var.trace_info())
+                        self.assertIn((("write",), caller_id), var.trace_info())
+                        var.trace_remove("write", caller_id)
+                    del view, saved
+                    gc.collect()
+                    self.assertIsNone(wr_view(), f"{name} view retained after EDGE1")
+        finally:
+            with contextlib.suppress(tk.TclError):
+                root.destroy()
+
+    def test_edge2_reentrant_cleanup_inside_trace_callback_is_safe(self) -> None:
+        """EDGE2: Invoking cleanup re-entrantly from inside a write trace must not fail."""
+        root = self._new_root()
+        try:
+            for name in self._VIEW_NAMES:
+                probe = _build_view(name, root)
+                spec_count = len(_view_trace_specs(probe, name))
+                probe.destroy()
+                root.update_idletasks()
+                del probe
+
+                for spec_idx in range(spec_count):
+                    with self.subTest(view=name, spec_index=spec_idx):
+                        wr_view: weakref.ref[object]
+
+                        def _run_reentrant(idx: int = spec_idx, vname: str = name) -> None:
+                            nonlocal wr_view
+                            view = _build_view(vname, root)
+                            view.pack()
+                            root.update_idletasks()
+                            wr_view = weakref.ref(view)
+                            specs = _view_trace_specs(view, vname)
+                            var, attr, handler_name = specs[idx]
+                            trace_id = getattr(view, attr)
+                            self.assertIsInstance(trace_id, str)
+                            calls: list[str] = []
+
+                            def _reentrant(*_a: object) -> None:
+                                calls.append(handler_name)
+                                view._cleanup_traces()  # type: ignore[attr-defined]
+
+                            with patch.object(view, handler_name, side_effect=_reentrant):
+                                var.set("trigger-reentrant")
+                                # All traces on this view (including sibling trace on AnalyticsView)
+                                # must be cleared and detached without recursion or Tcl errors.
+                                for s_var, s_attr, _s_handler in specs:
+                                    self.assertIsNone(getattr(view, s_attr))
+                                    write_ids = [
+                                        m[1] for m in s_var.trace_info() if "write" in m[0]
+                                    ]
+                                    self.assertEqual(write_ids, [])
+                                # Follow-up mutation must NOT fire the detached callback.
+                                var.set("after-reentrant")
+                                self.assertEqual(calls, [handler_name])
+
+                            view.destroy()
+                            root.update_idletasks()
+
+                        _run_reentrant()
+                        gc.collect()
+                        self.assertIsNone(
+                            wr_view(), f"{name}[{spec_idx}] view retained after EDGE2"
+                        )
+        finally:
+            with contextlib.suppress(tk.TclError):
+                root.destroy()
+
+    def test_edge3_partial_tcl_error_still_cleans_remaining_traces(self) -> None:
+        """EDGE3: TclError removing one trace on AnalyticsView must not block removing the other."""
+        root = self._new_root()
+        try:
+            for failing_first in (True, False):
+                with self.subTest(failing_first=failing_first):
+                    view = AnalyticsView(
+                        root, DARK_PALETTE, on_browse=_noop, on_analyze=_noop, on_cancel=_noop
+                    )
+                    view.pack()
+                    root.update_idletasks()
+                    ext_id = view._ext_search_trace_id
+                    lf_id = view._lf_search_trace_id
+                    self.assertIsInstance(ext_id, str)
+                    self.assertIsInstance(lf_id, str)
+
+                    fail_var = view.ext_search_var if failing_first else view.lf_search_var
+                    ok_var = view.lf_search_var if failing_first else view.ext_search_var
+                    ok_id = lf_id if failing_first else ext_id
+                    assert isinstance(ok_id, str)
+
+                    with patch.object(
+                        fail_var,
+                        "trace_remove",
+                        side_effect=tk.TclError("simulated partial teardown"),
+                    ):
+                        view._cleanup_traces()
+
+                    self.assertIsNone(view._ext_search_trace_id)
+                    self.assertIsNone(view._lf_search_trace_id)
+                    self.assertNotIn((("write",), ok_id), ok_var.trace_info())
+                    view.destroy()
+                    root.update_idletasks()
+        finally:
+            with contextlib.suppress(tk.TclError):
+                root.destroy()
+
+    def test_edge4_unmapped_view_cleanup_and_destroy_without_pack_or_update(self) -> None:
+        """EDGE4: Views destroyed before mapping or update_idletasks still release traces and GC."""
+        for name in self._VIEW_NAMES:
+            with self.subTest(view=name):
+                root = self._new_root()
+                try:
+                    view = _build_view(name, root)
+                    self.assertFalse(bool(view.winfo_ismapped()))
+                    wr_view = weakref.ref(view)
+                    specs = _view_trace_specs(view, name)
+                    saved = [(var, attr, getattr(view, attr)) for var, attr, _h in specs]
+                    for var, _attr, trace_id in saved:
+                        self.assertIsInstance(trace_id, str)
+                        self.assertIn((("write",), trace_id), var.trace_info())
+
+                    view.destroy()
+                    for var, attr, trace_id in saved:
+                        self.assertIsNone(getattr(view, attr))
+                        self.assertNotIn((("write",), trace_id), var.trace_info())
+                    del view, saved
+                finally:
+                    with contextlib.suppress(tk.TclError):
+                        root.destroy()
+                gc.collect()
+                self.assertIsNone(wr_view(), f"{name} unmapped view retained after EDGE4")
+
+    def test_edge5_partial_init_failure_cleanup_is_safe(self) -> None:
+        """EDGE5: Failure after registering first AnalyticsView trace leaves cleanup safe."""
+        from src.presentation.views import analytics_view as analytics_mod
+
+        root = self._new_root()
+        real_chart = analytics_mod.HorizontalBarChart
+        captured_vars: list[tuple[tk.StringVar, str]] = []
+        created_views: list[AnalyticsView] = []
+        chart_calls = 0
+
+        def _fail_on_ext_chart(*args: object, **kwargs: object):
+            nonlocal chart_calls
+            chart_calls += 1
+            if chart_calls == 5:
+                # ext_search_var trace is registered and <Destroy> bound; lf_search_var is absent.
+                frame = args[0]
+                if isinstance(frame, tk.Widget):
+                    parent = frame
+                    while parent is not None and not isinstance(parent, AnalyticsView):
+                        parent = parent.master  # type: ignore[assignment]
+                    if isinstance(parent, AnalyticsView):
+                        created_views.append(parent)
+                        if isinstance(parent._ext_search_trace_id, str):
+                            captured_vars.append(
+                                (parent.ext_search_var, parent._ext_search_trace_id)
+                            )
+                raise RuntimeError("simulated partial init failure")
+            return real_chart(*args, **kwargs)
+
+        try:
+            with (
+                patch.object(analytics_mod, "HorizontalBarChart", side_effect=_fail_on_ext_chart),
+                self.assertRaisesRegex(RuntimeError, "simulated partial init failure"),
+            ):
+                AnalyticsView(
+                    root, DARK_PALETTE, on_browse=_noop, on_analyze=_noop, on_cancel=_noop
+                )
+
+            self.assertEqual(len(created_views), 1)
+            partial_view = created_views[0]
+            self.assertEqual(len(captured_vars), 1)
+            self.assertFalse(hasattr(partial_view, "_lf_search_trace_id"))
+            ext_var, ext_id = captured_vars[0]
+            self.assertIn((("write",), ext_id), ext_var.trace_info())
+
+            # Cleanup on partially initialized view must remove ext trace and tolerate missing lf attr.
+            partial_view._cleanup_traces()
+            self.assertIsNone(partial_view._ext_search_trace_id)
+            self.assertNotIn((("write",), ext_id), ext_var.trace_info())
+            partial_view.destroy()
+            root.update_idletasks()
+        finally:
+            with contextlib.suppress(tk.TclError):
+                root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()
