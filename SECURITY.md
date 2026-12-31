@@ -15,8 +15,9 @@ Python File Organizer is an **offline**, standard-library-only desktop applicati
 
 | Version | Status |
 |---|---|
-| `1.0.0` | Latest stable release |
-| `2.0.0` | Current stable release (`development/v2.0`) |
+| `1.0.0` | Historical release (superseded by `2.0.0`) |
+| `2.0.0` | Current published stable release (`v2.0.0` / `development/v2.0`) |
+| `3.0.0.dev0` | Unreleased development pre-release (`development/v3.0`) |
 
 ## Reporting a Vulnerability
 

@@ -1,4 +1,6 @@
-# Project Handover Guide — Python File Organizer v2.0.0
+# Project Handover Guide — Python File Organizer v2.0.0 (Historical Snapshot)
+
+> **Version Scope Note:** This document captures the frozen published **`v2.0.0`** baseline (`7` views, `version = "2.0.0"`). For unreleased **`development/v3.0` (`3.0.0.dev0`)** (`9` views, `src/brand.py`, `pyrefly`, `bandit`, `packaging/installer.iss`, `tools/gui_smoke/smoke_test.py`), see [`docs/ARCHITECTURE_V3.md`](ARCHITECTURE_V3.md) and [`docs/USER_GUIDE_V3.md`](USER_GUIDE_V3.md).
 
 ## Repository Structure
 

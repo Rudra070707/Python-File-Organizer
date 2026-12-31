@@ -27,11 +27,20 @@ python src\main.py
 Before opening a pull request, run:
 
 ```powershell
-pytest
+pytest -ra
 ruff check .
 ruff format --check .
 git diff --check
 ```
+
+If you also installed the pinned analysis tools from `requirements-dev-toolkit.txt` (used by GitHub Actions CI), run:
+
+```powershell
+pyrefly check --config pyrefly.toml
+bandit -c bandit.yaml -r src -ll
+```
+
+*(Optionally run `pip_audit` when online to check dev/CI dependency advisories; `src/` itself has zero third-party runtime dependencies.)*
 
 ## Reporting Issues & Proposing Features
 

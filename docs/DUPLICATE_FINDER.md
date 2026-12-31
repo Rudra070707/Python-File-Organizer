@@ -1,4 +1,4 @@
-# Duplicate Finder Guide (v2.0 Development Preview)
+# Duplicate Finder Guide
 
 > **Status:** Included in **File Organizer `v2.0.0`**. *(On unreleased `development/v3.0` / `3.0.0.dev0`, History is `Ctrl + 5` instead of `Ctrl + 4`; see [`docs/USER_GUIDE_V3.md`](USER_GUIDE_V3.md).)*
 > **Safety guarantee:** Duplicate scanning is strictly **read-only**. Scanning never deletes, moves, renames, copies, or modifies files.
