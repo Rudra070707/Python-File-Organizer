@@ -196,7 +196,7 @@ class TestV3ViewAccessibility(unittest.TestCase):
                 dlg = AboutDialog(
                     root,
                     app.palette,
-                    version="3.0.0.dev0",
+                    version="3.0.0",
                     data_dir=data_dir,
                     log_file=f"{data_dir}\\logs\\file-organizer.log",
                     platform_undo_supported=True,
@@ -267,7 +267,7 @@ class TestV3ViewAccessibility(unittest.TestCase):
                 about = AboutDialog(
                     root,
                     app.palette,
-                    version="3.0.0.dev0",
+                    version="3.0.0",
                     data_dir=data_dir,
                     log_file=f"{data_dir}\\logs\\file-organizer.log",
                     platform_undo_supported=True,

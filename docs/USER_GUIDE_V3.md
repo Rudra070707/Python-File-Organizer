@@ -1,6 +1,7 @@
-# Python File Organizer v3.0 (`3.0.0.dev0` — Unreleased) User Guide
+# Python File Organizer v3.0.0 (`development/v3.0` — Pending Release Build) User Guide
 
-> **Note:** This guide documents the **unreleased `development/v3.0` (`3.0.0.dev0`)** application.  
+> **Note:** This guide documents **`v3.0.0` on `development/v3.0`** (version-synchronized; **pending final production build and publication — not yet released**).
+>
 > Looking for the published stable **`v2.0.0`** release? See [`USER_GUIDE.md`](../USER_GUIDE.md).
 
 You do **not** need programming knowledge to use Python File Organizer. Everything runs **100% offline** on your computer with zero accounts, telemetry, or cloud uploads.
@@ -130,10 +131,10 @@ This full reference is also available offline inside the app under **Help & Lear
 
 ---
 
-## 11. Current Limitations (`3.0.0.dev0`)
+## 11. Current Limitations (`3.0.0` — Pending Release Build)
 
-- Unreleased development build (`3.0.0.dev0`); `v2.0.0` remains the latest published stable release. Initial public `v3.0.0` release is planned as unsigned with published SHA-256 checksums under `B-4` Option C (SignPath Foundation remains a future investigation, not yet applied).
+- Version-synchronized on `development/v3.0` (`3.0.0`), but **no production `3.0.0` ZIP has been built or published yet**; `v2.0.0` remains the latest published stable release. Under approved Scope A (`OD-P26-01`), the initial `v3.0.0` release is planned as a **portable Windows x64 ZIP only** (Windows installer excluded) and unsigned with published SHA-256 checksums under `B-4` Option C (SignPath Foundation remains a future investigation, not yet applied).
 - Owner approved retaining `Python File Organizer` / `File Organizer` published by `Rudra Bandekar` with PSF trademark attribution under `B-7` Option 3 (no legal trademark clearance claimed; commercial use of `"Python"` requires PSF approval).
-- Clean Windows 10/11 VM testing (`B-2`, deferred), elevated local NTFS runs (all `14` symlink/junction/hard-link tests passed on GitHub Actions `windows-latest` CI across Python `3.11`–`3.13` at `f03655c`, not yet re-run on subsequent edits), live OS installer lifecycle testing (`B-3` — Inno Setup `6.7.4` compiles and passes a `37/37` compiled PascalScript harness, but live install/reinstall/upgrade/downgrade/silent/Restart Manager/uninstall remains untested), and manual accessibility testing (`B-5` — live `NVDA`, `Narrator`, `Accessibility Insights`, Windows High Contrast, `Magnifier`, and physical `125%–200%` / mixed-DPI testing) remain pending external release gates.
+- Clean Windows 10/11 VM testing (`B-2`, deferred), elevated local NTFS runs (on GitHub Actions `windows-2025-vs2026` — Windows Server 2025 x64 — pre-sync Run `53314498625` at `3bda1b8` passed `5/5` jobs across Python `3.11`–`3.13`: `597`–`598` passed with `1` transient Tcl init skip on `3.11`/`3.13`, and `-O` `48`–`49` passed; prior baseline Run `52905114730` at `f03655c` ran `588/588` with all `14/14` NTFS link tests passing), live OS installer lifecycle testing (`B-3` — Inno Setup `6.7.4` compiles and passes a `37/37` compiled PascalScript harness, but live install/reinstall/upgrade/downgrade/silent/Restart Manager/uninstall remains untested; installer excluded from Scope A), manual accessibility testing (`B-5` — live `NVDA`, `Narrator`, `Accessibility Insights`, Windows High Contrast, `Magnifier`, and physical `125%–200%` / mixed-DPI testing; full WCAG 2.2 AA certification is not claimed), and the historical local WinDbg/PDB native crash-dump caveat (`B-1` — no production crash confirmed) remain open disclosures.
 - Accessibility implementation limits: Tkinter/ttk `8.6` exposes limited native Windows UIA metadata, `theme.py` uses System DPI rather than Per-Monitor v2, and Windows High Contrast (`SPI_GETHIGHCONTRAST`) is not yet queried.
 - Persistent Undo and Duplicate Quarantine are Windows-only.

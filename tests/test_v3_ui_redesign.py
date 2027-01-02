@@ -271,7 +271,7 @@ class TestV3AppIntegration(unittest.TestCase):
                 about_dlg = AboutDialog(
                     root,
                     app.palette,
-                    version="3.0.0.dev0",
+                    version="3.0.0",
                     data_dir=td,
                     log_file=str(Path(td) / "logs" / "file-organizer.log"),
                     platform_undo_supported=True,

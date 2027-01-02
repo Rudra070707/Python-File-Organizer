@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "python-file-organizer"
-version = "3.0.0.dev0"
+version = "3.0.0"
 description = "Offline, safety-focused Windows desktop file organizer built with Python and Tkinter."
 readme = "README.md"
 requires-python = ">=3.11"

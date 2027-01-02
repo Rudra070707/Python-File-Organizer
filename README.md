@@ -4,7 +4,7 @@ A free, offline Windows desktop application that safely organizes cluttered fold
 
 **Version `2.0.0`** (latest published stable release) · **Windows Standalone App (No Python Needed)** · **Standard-Library-Only Source** · **MIT License**
 
-> **Development Branch Notice:** `development/v3.0` (`3.0.0.dev0`, **unreleased**) adds a redesigned 9-view UI, Help & Learn center, onboarding tour, keyboard shortcut reference, guided empty states, and enhanced History/Undo/Quarantine workflows. See [`docs/USER_GUIDE_V3.md`](docs/USER_GUIDE_V3.md) and [`CHANGELOG.md`](CHANGELOG.md). Published downloads below are for stable **`v2.0.0`**.
+> **Development Branch Notice:** `development/v3.0` (version-synchronized to **`3.0.0`**, **pending final production build and publication — not yet released**) adds a redesigned 9-view UI, Help & Learn center, onboarding tour, keyboard shortcut reference, guided empty states, and enhanced History/Undo/Quarantine workflows. Under approved **Scope A (`OD-P26-01`)**, the initial `v3.0.0` release is planned as a **portable Windows x64 ZIP only** (Windows installer excluded). See [`docs/USER_GUIDE_V3.md`](docs/USER_GUIDE_V3.md) and [`CHANGELOG.md`](CHANGELOG.md). Published downloads below are still for stable **`v2.0.0`**.
 
 ---
 
@@ -100,7 +100,7 @@ Read [`SECURITY.md`](SECURITY.md) for full details and vulnerability reporting.
 
 | Mode | Requirements |
 |---|---|
-| **Standalone Windows ZIP** | Windows 11 x64 tested (`26H2`, build `26300.10075`); Windows 10 x64 clean-VM check pending (see Known Limitations). No Python required. |
+| **Standalone Windows ZIP** | Windows 11 x64 host tested (`26H2`, build `26300.10075`); GitHub Actions CI runs on `windows-2025-vs2026` (Windows Server 2025 x64). Clean Windows 10/11 VM qualification deferred (see Known Limitations). No Python required. |
 | **Running from source** | Python `3.11+` and Tkinter `8.6` (standard library only at runtime). Works on Windows, Linux, and macOS (persistent Undo & Quarantine are Windows-only). |
 
 ---
@@ -119,11 +119,11 @@ Read [`SECURITY.md`](SECURITY.md) for full details and vulnerability reporting.
 | Guide | Purpose |
 |---|---|
 | **[`USER_GUIDE.md`](USER_GUIDE.md)** | Complete beginner-friendly guide for stable `v2.0.0` (all 7 views, shortcuts, Undo, troubleshooting, uninstallation) |
-| **[`docs/USER_GUIDE_V3.md`](docs/USER_GUIDE_V3.md)** | Beginner-friendly guide for **unreleased `v3.0.0.dev0`** (all 9 views, shortcuts, guided states, Undo/Quarantine) |
-| **[`docs/ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md)** | Layered architecture, safety invariants, threading, accessibility, and dev/build commands for `v3.0.0.dev0` |
+| **[`docs/USER_GUIDE_V3.md`](docs/USER_GUIDE_V3.md)** | Beginner-friendly guide for **`v3.0.0` on `development/v3.0`** (pending production build & publication; all 9 views, shortcuts, guided states, Undo/Quarantine) |
+| **[`docs/ARCHITECTURE_V3.md`](docs/ARCHITECTURE_V3.md)** | Layered architecture, safety invariants, threading, accessibility, and dev/build commands for `v3.0.0` |
 | **[`src/brand.py`](src/brand.py)** | Centralized public display identity and compatibility-locked storage, log, quarantine, IPC, and export IDs |
 | **[`docs/DUPLICATE_FINDER.md`](docs/DUPLICATE_FINDER.md)** | Detailed Duplicate Finder modes, diagnostics, quarantine rules, and CSV/JSON schemas |
-| **[`CHANGELOG.md`](CHANGELOG.md)** | Full release history for `v1.0.0` and `v2.0.0` |
+| **[`CHANGELOG.md`](CHANGELOG.md)** | Release history for `v1.0.0`, `v2.0.0`, and pending `v3.0.0` |
 | **[`SECURITY.md`](SECURITY.md)** | Security guarantees, residual risks, and reporting guidance |
 | **[`docs/PROJECT_HANDOVER.md`](docs/PROJECT_HANDOVER.md)** | Developer setup, test commands, icon generator, and PyInstaller build guide |
 | **[`docs/PORTFOLIO_SHOWCASE.md`](docs/PORTFOLIO_SHOWCASE.md)** | Concise technical overview and verified metrics |
@@ -151,7 +151,10 @@ Verified test baseline for `v2.0.0`: `482 passed, 14 skipped, 524 subtests passe
 ## Known Limitations
 
 - **Unsigned Windows binary** — `FileOrganizer.exe` is not digitally signed; Windows may display "Unknown publisher" and SmartScreen reputation warnings. Free signing via SignPath Foundation is a future investigation only.
-- **Clean Windows 10 & Windows 11 VMs** — Clean-VM testing without Python installed has not yet been executed; Windows 10 compatibility is not claimed from Windows 11 testing.
+- **Clean Windows 10 & Windows 11 VMs** — Clean-VM testing without Python installed has been deferred (`B-2`); Windows 10 compatibility is not claimed from Windows 11 host or Windows Server 2025 CI testing.
+- **v3.0.0 Scope & Pending Release** — `v3.0.0` is version-synchronized on `development/v3.0` only; no production `v3.0.0` ZIP has been built or published yet. Under approved Scope A (`OD-P26-01`), the Windows installer (`packaging/installer.iss`, `B-3` `PARTIAL` / Scope B `NO-GO`) is excluded from initial `v3.0.0`.
+- **Manual accessibility testing (`B-5`)** — Live `NVDA`, `Narrator`, `Accessibility Insights`, Windows High Contrast, `Magnifier`, and physical `125%–200%` / mixed-DPI checks remain untested; Tkinter/ttk `8.6` exposes limited native UIA metadata.
+- **Local native crash caveat (`B-1`)** — Historical intermittent `0xC0000008` (`STATUS_INVALID_HANDLE`) during `tk.Tk()` test teardown remains uncaptured without WinDbg/PDB native dumps (no production crash confirmed; not claimed eliminated).
 - **Privileged NTFS tests** — 14 real symlink (`WinError 1314`), NTFS junction (`WinError 5`), and hard-link (`WinError 5`) tests remain skipped in unprivileged environments (unit/mock equivalents pass).
 - **Frozen `.exe` click-through automation** — Startup, rendering, single-instance blocking, recovery banners, logging, and shutdown were verified on the frozen `.exe`; automated mouse-click walkthrough across all 7 views inside the frozen `.exe` remains a manual check.
 - **POSIX persistent Undo & Quarantine** — Intentionally disabled (`NOT_UNDOABLE`) on Linux/macOS until directory-descriptor-relative restoration exists.

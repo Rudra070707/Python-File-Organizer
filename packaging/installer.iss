@@ -5,7 +5,7 @@
 ;   1. Build the PyInstaller onedir bundle first into an isolated folder:
 ;      python -m PyInstaller --noconfirm --clean --distpath <dist> --workpath <work> FileOrganizer.spec
 ;   2. Compile with Inno Setup 6 (https://jrsoftware.org/isdl.php):
-;      ISCC.exe /DAppVersion=3.0.0.dev0 /DAppFileVersion=3.0.0.0 /DSourceDistDir=<dist>\FileOrganizer /O<out_dir> packaging\installer.iss
+;      ISCC.exe /DAppVersion=3.0.0 /DAppFileVersion=3.0.0.0 /DSourceDistDir=<dist>\FileOrganizer /O<out_dir> packaging\installer.iss
 ;
 ; Design guarantees:
 ;   - Per-user install (no admin UAC prompt required): {autopf}\<AppFolder>
@@ -30,7 +30,7 @@
   #define AppFullName "Python File Organizer"
 #endif
 #ifndef AppVersion
-  #define AppVersion "3.0.0.dev0"
+  #define AppVersion "3.0.0"
 #endif
 #ifndef AppFileVersion
   #define AppFileVersion "3.0.0.0"
