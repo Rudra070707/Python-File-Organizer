@@ -471,7 +471,7 @@ def test_smoke_test_pid_family_and_strict_ownership() -> None:
     assert smoke_test._is_owned_new_window(
         hwnd=500,
         window_pid=300,
-        title="File Organizer v3.0.0.dev0",
+        title="File Organizer v3.0.0",
         is_visible=True,
         pid_family=family,
         pre_existing_hwnds={400},
@@ -480,7 +480,7 @@ def test_smoke_test_pid_family_and_strict_ownership() -> None:
     assert not smoke_test._is_owned_new_window(
         hwnd=501,
         window_pid=999,
-        title="File Organizer v3.0.0.dev0",
+        title="File Organizer v3.0.0",
         is_visible=True,
         pid_family=family,
         pre_existing_hwnds=set(),
@@ -489,7 +489,7 @@ def test_smoke_test_pid_family_and_strict_ownership() -> None:
     assert not smoke_test._is_owned_new_window(
         hwnd=400,
         window_pid=200,
-        title="File Organizer v3.0.0.dev0",
+        title="File Organizer v3.0.0",
         is_visible=True,
         pid_family=family,
         pre_existing_hwnds={400},
@@ -498,7 +498,7 @@ def test_smoke_test_pid_family_and_strict_ownership() -> None:
     assert not smoke_test._is_owned_new_window(
         hwnd=502,
         window_pid=200,
-        title="File Organizer v3.0.0.dev0",
+        title="File Organizer v3.0.0",
         is_visible=False,
         pid_family=family,
         pre_existing_hwnds=set(),

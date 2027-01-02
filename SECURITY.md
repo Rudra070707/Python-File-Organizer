@@ -31,13 +31,13 @@ Python File Organizer is an **offline**, standard-library-only desktop applicati
 |---|---|
 | `1.0.0` | Historical release (superseded by `2.0.0`) |
 | `2.0.0` | Current published stable release (`v2.0.0` / `development/v2.0`) |
-| `3.0.0.dev0` | Unreleased development pre-release (`development/v3.0`) |
+| `3.0.0` | Version-synchronized on `development/v3.0`; pending final production build & publication (Scope A portable ZIP-only) |
 
 ## Reporting a Vulnerability
 
 Please report suspected security, data-loss, or filesystem-safety issues privately to the repository maintainer before opening a public issue with exploit details. Include:
 
-1. Affected version (`1.0.0` or `2.0.0` commit hash)
+1. Affected version (`1.0.0`, `2.0.0`, or `3.0.0` commit hash)
 2. Operating system and Python version (if running from source)
 3. Minimal reproduction steps using disposable temporary files (never real user data)
 4. Expected versus actual filesystem state

@@ -1,6 +1,6 @@
 # Duplicate Finder Guide
 
-> **Status:** Included in **File Organizer `v2.0.0`**. *(On unreleased `development/v3.0` / `3.0.0.dev0`, History is `Ctrl + 5` instead of `Ctrl + 4`; see [`docs/USER_GUIDE_V3.md`](USER_GUIDE_V3.md).)*
+> **Status:** Included in **File Organizer `v2.0.0`**. *(On `development/v3.0` / `v3.0.0` (pending publication), History is `Ctrl + 5` instead of `Ctrl + 4`; see [`docs/USER_GUIDE_V3.md`](USER_GUIDE_V3.md).)*
 > **Safety guarantee:** Duplicate scanning is strictly **read-only**. Scanning never deletes, moves, renames, copies, or modifies files.
 
 ---
@@ -63,7 +63,7 @@ Quarantine is available **only** for **Mode 1 (single-folder, non-recursive)** r
 
 6. The move uses the verified-handle no-clobber engine with write-ahead journaling (`history.undo_journal.json`).
 7. Quarantined files are excluded from future duplicate scans (`.file_organizer_quarantine` is skipped automatically).
-8. To restore quarantined files, open **History** (`Ctrl + 4` in `v2.0.0` / `Ctrl + 5` in `v3.0.0.dev0`), select the **Quarantine** entry, and click **Undo**. Existing files at original paths are never overwritten, and restoration is skipped if the original parent directory was replaced or the quarantined file was altered.
+8. To restore quarantined files, open **History** (`Ctrl + 4` in `v2.0.0` / `Ctrl + 5` in `v3.0.0`), select the **Quarantine** entry, and click **Undo**. Existing files at original paths are never overwritten, and restoration is skipped if the original parent directory was replaced or the quarantined file was altered.
 
 ### When Quarantine Is Disabled
 

@@ -1,6 +1,6 @@
 # AGENTS.md — Python File Organizer
 
-Project engineering guide for **Python File Organizer** (`v3.0.0.dev0` on `development/v3.0`), an offline-first Windows desktop application built with Python and Tkinter.
+Project engineering guide for **Python File Organizer** (`v3.0.0` on `development/v3.0`, version-synchronized; pending final production build & publication), an offline-first Windows desktop application built with Python and Tkinter.
 
 ## 1. Non-Negotiable Constraints
 
@@ -16,7 +16,7 @@ Project engineering guide for **Python File Organizer** (`v3.0.0.dev0` on `devel
 Strict layering: `core` -> `infrastructure` -> `services` -> `presentation`. Keep GUI logic out of `core`/`services`.
 
 - `src/main.py` — Entry point (`main()` delegates to `gui.start_app()`; zero GUI init on import).
-- `src/version.py` — Single version constant (`__version__ = "3.0.0.dev0"`). Keep synchronized with `pyproject.toml` and `packaging/version_info.txt`.
+- `src/version.py` — Single version constant (`__version__ = "3.0.0"`). Keep synchronized with `pyproject.toml`, `packaging/version_info.txt`, and `packaging/installer.iss`.
 - `src/gui.py`, `src/organizer.py` — Backward-compatible launcher/facade modules.
 - `src/core/` — Pure domain & safety layer: `constants.py`, `models.py`, `rules.py`, `safe_fs.py` (NTFS reparse/handle primitives), `planner.py`, `executor.py`, `analytics.py`, `duplicates.py`, `quarantine.py`, `profiles.py`.
 - `src/infrastructure/` — `storage.py` (`AtomicJsonStore`, `%LOCALAPPDATA%\FileOrganizer`), `logging_setup.py` (rotating basename-redacted logs), `single_instance.py` (Windows per-user mutex with SDDL).
@@ -41,7 +41,7 @@ Strict layering: `core` -> `infrastructure` -> `services` -> `presentation`. Kee
 - Route animations through `AnimationManager` (`src/presentation/motion.py`): cancellable via `dispose()`, honor `reduced_motion`, zero animation threads.
 - Keep views responsive across Light, Dark, and System themes using `ThemePalette` tokens (`src/presentation/theme.py`).
 - v3 keyboard routes (`src/presentation/app.py`): `Ctrl+1` Home/Dashboard, `Ctrl+2` Organize, `Ctrl+3` Duplicates, `Ctrl+4` Analytics, `Ctrl+5` History, `Ctrl+6` Profiles, `Ctrl+7` Rules, `Ctrl+8` Help, `Ctrl+9` Settings, `F1` Context Help, `Ctrl+O` Browse, `Ctrl+R` Refresh, `Ctrl+D` Dry Run.
-- Keep `DARK_PALETTE` and `LIGHT_PALETTE` active normal-text contrast >= 4.5:1 (WCAG 2.2 AA). Use `ThemePalette` tokens rather than hardcoded hex colors. Note: `USER_GUIDE.md` and `SECURITY.md` document the frozen `v2.0.0` release; `README.md` covers both `v2.0.0` (published stable) and `development/v3.0` (`3.0.0.dev0`, unreleased), and `docs/USER_GUIDE_V3.md` / `docs/ARCHITECTURE_V3.md` document v3.
+- Keep `DARK_PALETTE` and `LIGHT_PALETTE` active normal-text contrast >= 4.5:1 (decorative `border_strong` is non-text; manual AT/HC/DPI untested — do not claim full WCAG 2.2 AA certification). Use `ThemePalette` tokens rather than hardcoded hex colors. Note: `USER_GUIDE.md` documents the frozen `v2.0.0` release; `SECURITY.md` and `README.md` cover both `v2.0.0` (published stable) and `development/v3.0` (`3.0.0`, pending final build & publication), and `docs/USER_GUIDE_V3.md` / `docs/ARCHITECTURE_V3.md` document v3.
 
 ## 5. Development Environment & Standard Commands
 

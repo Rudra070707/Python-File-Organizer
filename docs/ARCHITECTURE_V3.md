@@ -1,6 +1,6 @@
 # Python File Organizer v3.0 — Architecture & Engineering Reference
 
-**Status:** Development branch `development/v3.0` (`3.0.0.dev0`, unreleased)
+**Status:** Development branch `development/v3.0` (`3.0.0`, version-synchronized; pending final production build & publication — `v2.0.0` remains the latest published stable release)
 
 ## 1. Layering & Module Boundaries
 
@@ -34,7 +34,7 @@ core  →  infrastructure  →  services  →  presentation
 - **Hidden-view focus isolation:** `show_view()` calls `grid_remove()` on inactive views and rescues keyboard focus back to the active sidebar `NavButton`. Inactive `EmptyState` overlays use `grid_remove()`; inactive `StatusBanner` actions use `pack_forget()`.
 - **Keyboard-operable cards:** Interactive `CardFrame` / `StatCard` widgets, Dashboard checklist chips, feature tiles, and recent-activity rows support `Tab`, `<Return>`, `<space>`, and visible focus borders.
 - **Reduced motion:** All transitions, tooltips, toasts, and chart animations route through `AnimationManager` and snap immediately when `reduced_motion=True`.
-- **WCAG 2.2 AA contrast:** All active foreground/background pairs in `LIGHT_PALETTE` and `DARK_PALETTE` are automatically tested to remain `>= 4.5:1`.
+- **Active-text contrast:** All active foreground/background text pairs in `LIGHT_PALETTE` and `DARK_PALETTE` are automatically tested to remain `>= 4.5:1`. Decorative `border_strong` is non-text (`1.48:1` / `1.77:1`), and manual assistive-technology (`NVDA`/`Narrator`/`Accessibility Insights`), High Contrast, `Magnifier`, and physical DPI qualification remain untested (`B-5`); full WCAG 2.2 AA certification is not claimed.
 
 ## 4. Branding Separation (`src/brand.py`)
 
