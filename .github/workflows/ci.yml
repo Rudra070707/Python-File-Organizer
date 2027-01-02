@@ -224,6 +224,23 @@ jobs:
           if ($vi.OriginalFilename -ne "FileOrganizer.exe") {
             throw "OriginalFilename mismatch: got '$($vi.OriginalFilename)'"
           }
+          if ($expectedVersion -notmatch '^(\d+)\.(\d+)\.(\d+)(.*)$') {
+            throw "Unexpected version format: '$expectedVersion'"
+          }
+          $expectedCore = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
+          $expectedPrerelease = $Matches[4] -match '(?i)(dev|a|b|rc|alpha|beta|pre|preview)'
+          if ($vi.FileVersionRaw.ToString() -ne $expectedCore) {
+            throw "FileVersionRaw mismatch: expected '$expectedCore', got '$($vi.FileVersionRaw)'"
+          }
+          if ($vi.ProductVersionRaw.ToString() -ne $expectedCore) {
+            throw "ProductVersionRaw mismatch: expected '$expectedCore', got '$($vi.ProductVersionRaw)'"
+          }
+          if ($vi.IsPreRelease -ne $expectedPrerelease) {
+            throw "IsPreRelease mismatch for '$expectedVersion': expected $expectedPrerelease, got $($vi.IsPreRelease)"
+          }
+          if (-not $expectedPrerelease -and ($vi.IsDebug -or $vi.IsPatched -or $vi.IsPrivateBuild -or $vi.IsSpecialBuild)) {
+            throw "Unexpected PE flags set for final release: Debug=$($vi.IsDebug) Patched=$($vi.IsPatched) Private=$($vi.IsPrivateBuild) Special=$($vi.IsSpecialBuild)"
+          }
 
           Add-Type -AssemblyName System.Drawing
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
@@ -261,7 +278,7 @@ jobs:
 
           $fileCount = (Get-ChildItem -Path $bundleDir -Recurse -File).Count
           $totalBytes = (Get-ChildItem -Path $bundleDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
-          Write-Output "EXE_BYTES=$($exeInfo.Length) FILE_COUNT=$fileCount TOTAL_BYTES=$totalBytes VERSION=$($vi.FileVersion) RAW=$($vi.FileVersionRaw) ICON=$iconSize PYWIN32=$($badPywin.Count) LEAKS=$($badLeaks.Count) LICENSES=$($requiredNotices.Count)/$($requiredNotices.Count)"
+          Write-Output "EXE_BYTES=$($exeInfo.Length) FILE_COUNT=$fileCount TOTAL_BYTES=$totalBytes VERSION=$($vi.FileVersion) RAW=$($vi.FileVersionRaw) PROD_RAW=$($vi.ProductVersionRaw) PRERELEASE=$($vi.IsPreRelease) DEBUG=$($vi.IsDebug) ICON=$iconSize PYWIN32=$($badPywin.Count) LEAKS=$($badLeaks.Count) LICENSES=$($requiredNotices.Count)/$($requiredNotices.Count)"
 
       - name: Upload CI validation artifact (not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
