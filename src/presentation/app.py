@@ -843,6 +843,7 @@ class FileOrganizerV2App:
                 activebackground=palette.sidebar_active,
                 activeforeground=palette.accent,
                 highlightbackground=palette.border,
+                highlightcolor=palette.accent,
             )
 
     def _bind_shortcuts(self) -> None:

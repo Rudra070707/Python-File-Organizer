@@ -9,7 +9,21 @@ Python File Organizer is an **offline**, standard-library-only desktop applicati
 - **Link & junction protection:** Descendant symlinks and Windows NTFS junctions below the selected root are rejected.
 - **Fail-closed persistence:** Corrupt history/settings files are quarantined without silent data loss; corrupt write-ahead Undo journals (`history.undo_journal.json`) block mutations until reconciled.
 - **Privacy-aware logging:** Rotating logs redact user file paths to basenames.
-- **Unsigned Windows builds:** Standalone Windows executables are currently unsigned; verify download integrity using the published SHA-256 checksum when available.
+- **Unsigned Windows distribution:** Initial public Windows releases (`v1.0.0`, `v2.0.0`, and planned initial `v3.0.0`) are **not digitally signed**. Windows may display an **"Unknown publisher"** prompt and Windows Defender SmartScreen reputation warnings.
+  - **Integrity vs. publisher identity:** Published `SHA256SUMS.txt` hashes verify **file integrity only** (matching bytes against the GitHub Release manifest), **not** publisher identity, and checksums do **not** eliminate SmartScreen warnings.
+  - **Antivirus vs. code signing:** Antivirus detection/false positives and code-signing status are separate mechanisms.
+  - **Official source only:** Download releases exclusively from `https://github.com/Rudra070707/Python-File-Organizer/releases`.
+  - **Verify locally (PowerShell):**
+    ```powershell
+    Get-FileHash -LiteralPath "PATH_TO_FILE" -Algorithm SHA256
+    ```
+    Replace `PATH_TO_FILE` with your downloaded archive path and compare the output against the matching line in `SHA256SUMS.txt` published alongside that release.
+  - **Future signing:** Zero-cost open-source code signing via **SignPath Foundation** remains a future investigation (subject to eligibility, review, and a separate implementation task; not yet applied or configured).
+
+## Publisher & Trademark Notice
+
+- **Publisher:** Rudra Bandekar
+- **Trademark attribution:** "Python" is a trademark or registered trademark of the Python Software Foundation. Python File Organizer is an independent open-source project by Rudra Bandekar and is not affiliated with, sponsored by, endorsed by, or certified by the Python Software Foundation. See `https://www.python.org/psf/trademarks/`. No legal trademark clearance is claimed.
 
 ## Supported Versions
 

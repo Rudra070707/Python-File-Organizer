@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
@@ -78,9 +79,36 @@ class SettingsView(ttk.Frame):
         )
         self.banner.pack(fill="x", pady=(0, 10))
 
+        # Scrollable body so small window heights and >=125% DPI keep all controls reachable.
+        self._scroll_canvas = tk.Canvas(
+            self, bg=palette.bg, bd=0, highlightthickness=0, takefocus=0
+        )
+        self._v_scroll = ttk.Scrollbar(self, orient="vertical", command=self._scroll_canvas.yview)
+        self._scroll_canvas.configure(yscrollcommand=self._v_scroll.set)
+        self._v_scroll.pack(side="right", fill="y")
+        self._scroll_canvas.pack(side="left", fill="both", expand=True)
+
+        self._inner = tk.Frame(self._scroll_canvas, bg=palette.bg)
+        self._inner_win = self._scroll_canvas.create_window((0, 0), window=self._inner, anchor="nw")
+        self._inner.bind(
+            "<Configure>",
+            lambda _e: self._scroll_canvas.configure(scrollregion=self._scroll_canvas.bbox("all")),
+        )
+        self._scroll_canvas.bind(
+            "<Configure>",
+            lambda e: self._scroll_canvas.itemconfigure(self._inner_win, width=e.width),
+        )
+        self._scroll_canvas.bind(
+            "<Prior>", lambda _e: self._scroll_canvas.yview_scroll(-1, "pages")
+        )
+        self._scroll_canvas.bind("<Next>", lambda _e: self._scroll_canvas.yview_scroll(1, "pages"))
+        self._scroll_canvas.bind("<Home>", lambda _e: self._scroll_canvas.yview_moveto(0.0))
+        self._scroll_canvas.bind("<End>", lambda _e: self._scroll_canvas.yview_moveto(1.0))
+        self._bind_wheel(self._scroll_canvas)
+
         # Appearance & Motion card
-        self._appearance_card = CardFrame(self, palette, padding=14)
-        self._appearance_card.pack(fill="x", pady=(0, 10))
+        self._appearance_card = CardFrame(self._inner, palette, padding=14)
+        self._appearance_card.pack(fill="x", pady=(0, 10), padx=(0, 6))
         ttk.Label(
             self._appearance_card.body, text="Appearance & Motion", style="CardTitle.TLabel"
         ).pack(anchor="w")
@@ -126,8 +154,8 @@ class SettingsView(ttk.Frame):
         ).pack(anchor="w", pady=(6, 0))
 
         # Duplicate handling card
-        self._dup_card = CardFrame(self, palette, padding=14)
-        self._dup_card.pack(fill="x", pady=(0, 10))
+        self._dup_card = CardFrame(self._inner, palette, padding=14)
+        self._dup_card.pack(fill="x", pady=(0, 10), padx=(0, 6))
         ttk.Label(self._dup_card.body, text="Duplicate Handling", style="CardTitle.TLabel").pack(
             anchor="w"
         )
@@ -159,8 +187,8 @@ class SettingsView(ttk.Frame):
         self.strategy_radiobuttons: list[ttk.Radiobutton] = [rename_radio, skip_radio]
 
         # Folder memory card
-        self._folder_card = CardFrame(self, palette, padding=14)
-        self._folder_card.pack(fill="x", pady=(0, 10))
+        self._folder_card = CardFrame(self._inner, palette, padding=14)
+        self._folder_card.pack(fill="x", pady=(0, 10), padx=(0, 6))
         ttk.Label(self._folder_card.body, text="Last Folder", style="CardTitle.TLabel").pack(
             anchor="w"
         )
@@ -182,8 +210,8 @@ class SettingsView(ttk.Frame):
         ).pack(anchor="w", pady=(4, 0))
 
         # Onboarding, Help & Diagnostics card
-        self._extras_card = CardFrame(self, palette, padding=14)
-        self._extras_card.pack(fill="x")
+        self._extras_card = CardFrame(self._inner, palette, padding=14)
+        self._extras_card.pack(fill="x", padx=(0, 6))
         ttk.Label(
             self._extras_card.body, text="Guided Tour, Help & Diagnostics", style="CardTitle.TLabel"
         ).pack(anchor="w")
@@ -229,7 +257,88 @@ class SettingsView(ttk.Frame):
             command=on_open_about or (lambda: None),
         )
         self.about_button.pack(side="left")
+        self._bind_focus_scroll(
+            (
+                *self.theme_radiobuttons,
+                self.reduced_motion_check,
+                *self.strategy_radiobuttons,
+                self.clear_folder_button,
+                self.shortcuts_button,
+                self.replay_tour_button,
+                self.reset_onboarding_button,
+                self.open_data_button,
+                self.about_button,
+            )
+        )
         self.sync_settings(settings)
+
+    def _bind_focus_scroll(self, widgets: tuple[tk.Widget, ...]) -> None:
+        for widget in widgets:
+            widget.bind(
+                "<FocusIn>",
+                lambda _e, target=widget: self._scroll_widget_into_view(target),
+                add="+",
+            )
+
+    def _scroll_widget_into_view(self, widget: tk.Widget) -> None:
+        with contextlib.suppress(tk.TclError):
+            self.update_idletasks()
+            bbox = self._scroll_canvas.bbox("all")
+            view_h = self._scroll_canvas.winfo_height()
+            if not bbox or view_h <= 1:
+                return
+            total_h = max(1, bbox[3] - bbox[1])
+            if total_h <= view_h:
+                return
+            inner_top = self._inner.winfo_rooty()
+            w_top = widget.winfo_rooty() - inner_top
+            w_bot = w_top + widget.winfo_height()
+            cur_top_frac, cur_bot_frac = self._scroll_canvas.yview()
+            cur_top = cur_top_frac * total_h
+            cur_bot = cur_bot_frac * total_h
+            pad = 16
+            if w_top - pad < cur_top:
+                self._scroll_canvas.yview_moveto(max(0.0, (w_top - pad) / total_h))
+            elif w_bot + pad > cur_bot:
+                self._scroll_canvas.yview_moveto(
+                    min(1.0, max(0.0, (w_bot + pad - view_h) / total_h))
+                )
+
+    def _bind_wheel(self, canvas: tk.Canvas) -> None:
+        toplevel = self.winfo_toplevel()
+
+        def on_wheel(event: tk.Event) -> None:
+            if not self.winfo_exists() or not self.winfo_ismapped():
+                return
+            delta = getattr(event, "delta", 0)
+            if not delta:
+                return
+            rx, ry = event.x_root, event.y_root
+            x0 = canvas.winfo_rootx()
+            y0 = canvas.winfo_rooty()
+            if x0 <= rx <= x0 + canvas.winfo_width() and y0 <= ry <= y0 + canvas.winfo_height():
+                canvas.yview_scroll(int(-1 * (delta / 120)), "units")
+
+        self._wheel_toplevel: tk.Misc | None = toplevel
+        self._wheel_bind_id: str | None = toplevel.bind("<MouseWheel>", on_wheel, add="+")
+
+    def _unbind_wheel(self) -> None:
+        bind_id = getattr(self, "_wheel_bind_id", None)
+        toplevel = getattr(self, "_wheel_toplevel", None)
+        self._wheel_bind_id = None
+        self._wheel_toplevel = None
+        if bind_id is None or toplevel is None:
+            return
+        with contextlib.suppress(tk.TclError):
+            current = toplevel.bind("<MouseWheel>")
+            if current:
+                remaining = [ln for ln in current.splitlines() if ln.strip() and bind_id not in ln]
+                if remaining:
+                    toplevel.bind("<MouseWheel>", "\n".join(remaining))
+                else:
+                    toplevel.unbind("<MouseWheel>")
+        with contextlib.suppress(tk.TclError):
+            toplevel.deletecommand(bind_id)
 
     def _update_theme_status(self) -> None:
         effective = self._palette.name.capitalize()
@@ -274,10 +383,12 @@ class SettingsView(ttk.Frame):
         self.banner.set_message(message, kind=kind)
 
     def destroy(self) -> None:
-        """Destroy this view and break descendant ``.master`` reference cycles."""
+        """Destroy this view, detach toplevel wheel binding, and break ``.master`` cycles."""
         if getattr(self, "_widget_destroyed", False):
+            self._unbind_wheel()
             return
         self._widget_destroyed = True
+        self._unbind_wheel()
         descendants = snapshot_widget_subtree(self)
         try:
             super().destroy()
@@ -290,6 +401,8 @@ class SettingsView(ttk.Frame):
         self._update_theme_status()
         self.header.apply_palette(palette)
         self.banner.apply_palette(palette)
+        self._scroll_canvas.configure(bg=palette.bg)
+        self._inner.configure(bg=palette.bg)
         self._appearance_card.apply_palette(palette)
         self._dup_card.apply_palette(palette)
         self._folder_card.apply_palette(palette)

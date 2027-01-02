@@ -43,3 +43,11 @@ license files; it does not constitute legal advice.
    signed-distance-field rasterizer; 16, 24, 32, 48, 64, 128, and 256 px
    32-bit RGBA frames).
    License: MIT License (same as Python File Organizer).
+
+6. Trademark Notice
+   "Python" is a trademark or registered trademark of the Python Software
+   Foundation. Python File Organizer is an independent open-source project
+   by Rudra Bandekar and is not affiliated with, sponsored by, endorsed by,
+   or certified by the Python Software Foundation.
+   Policy reference: https://www.python.org/psf/trademarks/
+   No trademark registration or legal clearance is claimed for the project name.

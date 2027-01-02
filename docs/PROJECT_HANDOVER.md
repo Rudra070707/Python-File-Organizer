@@ -78,7 +78,18 @@ Keep build outputs outside the repository to avoid stale artifacts:
 python -m PyInstaller --clean --noconfirm --distpath "$env:TEMP\pfo-build\dist" --workpath "$env:TEMP\pfo-build\work" FileOrganizer.spec
 ```
 
-Update `src/version.py`, `pyproject.toml`, and `packaging/version_info.txt` (`flags=0x0` for final releases, `0x2` for prereleases) together. Never overwrite `FileOrganizer-v1.0.0-Windows.zip`. Generate `SHA256SUMS.txt` using `Get-FileHash -Algorithm SHA256`.
+Update `src/version.py`, `pyproject.toml`, and `packaging/version_info.txt` (`flags=0x0` for final releases, `0x2` for prereleases) together. Never overwrite `FileOrganizer-v1.0.0-Windows.zip`.
+
+### Repeatable Release Checksum Procedure (B-4 Unsigned Policy)
+
+1. Finish **all** packaging, archive creation, and metadata edits first. **Never** generate `SHA256SUMS.txt` before final artifacts are frozen.
+2. Compute SHA-256 hashes from the exact final distributable files using PowerShell 5.1:
+   ```powershell
+   Get-FileHash -LiteralPath "PATH_TO_FILE" -Algorithm SHA256
+   ```
+   Record every distributed artifact (e.g., final executable and release ZIP) in `SHA256SUMS.txt` using `<HEX_HASH>  <FILENAME>` format.
+3. Publish `SHA256SUMS.txt` alongside the exact matching artifacts on the official GitHub Release (`https://github.com/Rudra070707/Python-File-Organizer/releases`).
+4. State clearly that binaries are unsigned (SmartScreen "Unknown publisher" / reputation warnings possible), SHA-256 verifies **file integrity only** (not publisher identity), and antivirus detection is separate from code signing. Free code signing via **SignPath Foundation** remains a future separate investigation (do not modify CI or add signing secrets prematurely).
 
 ## Where User Data & Artifacts Live
 
@@ -91,4 +102,4 @@ Update `src/version.py`, `pyproject.toml`, and `packaging/version_info.txt` (`fl
 - **Second launch blocked:** Close the existing instance holding the Windows single-instance mutex for `%LOCALAPPDATA%\FileOrganizer\`.
 - **Corrupt settings/history:** Originals are automatically quarantined to `.corrupt.<timestamp>.bak` files alongside the JSON file.
 - **Unresolved Undo journal:** Never delete `history.undo_journal.json`; inspect `file-organizer.log` and the recovery banner before retrying Undo.
-- **SmartScreen warning:** Windows executables are unsigned; verify `SHA256SUMS.txt` before running.
+- **SmartScreen warning:** Windows executables are unsigned; download only from official GitHub Releases and verify `SHA256SUMS.txt` with `Get-FileHash -LiteralPath "PATH_TO_FILE" -Algorithm SHA256` (verifies file integrity, not publisher identity).

@@ -38,7 +38,9 @@ core  →  infrastructure  →  services  →  presentation
 
 ## 4. Branding Separation (`src/brand.py`)
 
-Public display strings (`PRODUCT_NAME`, `PRODUCT_FULL_NAME`, `PRODUCT_TAGLINE`) are isolated from compatibility-locked identifiers (`APP_DATA_DIR_NAME = "FileOrganizer"`, `LOG_FILE_NAME = "file-organizer.log"`, `QUARANTINE_DIR_NAME = ".file_organizer_quarantine"`, `MUTEX_PREFIX = "Global\\PythonFileOrganizer"`, `EXPORT_FORMAT = "python-file-organizer-export"`).
+Public display strings (`PRODUCT_NAME = "File Organizer"`, `PRODUCT_FULL_NAME = "Python File Organizer"`, `PRODUCT_AUTHOR = "Rudra Bandekar"`, `PRODUCT_TAGLINE`, `TRADEMARK_NOTICE`) are isolated from compatibility-locked identifiers (`APP_DATA_DIR_NAME = "FileOrganizer"`, `LOG_FILE_NAME = "file-organizer.log"`, `QUARANTINE_DIR_NAME = ".file_organizer_quarantine"`, `MUTEX_PREFIX = "Global\\PythonFileOrganizer"`, `EXPORT_FORMAT = "python-file-organizer-export"`).
+
+- **Approved v3 decisions:** `B-7` Option 3 (retain existing product name with explicit publisher `Rudra Bandekar` and PSF trademark/non-endorsement notice; no legal clearance claimed) and `B-4` Option C (unsigned initial release with published `SHA256SUMS.txt` and transparent SmartScreen guidance; SignPath Foundation deferred as a future investigation).
 
 ## 5. Development, QA & Packaging Commands
 

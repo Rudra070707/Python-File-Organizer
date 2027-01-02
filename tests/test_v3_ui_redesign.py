@@ -276,7 +276,24 @@ class TestV3AppIntegration(unittest.TestCase):
                     log_file=str(Path(td) / "logs" / "file-organizer.log"),
                     platform_undo_supported=True,
                 )
-                self.assertIn("About", about_dlg.title())
+                about_dlg.update_idletasks()
+                self.assertEqual(about_dlg.title(), "About Python File Organizer")
+
+                def _collect_label_texts(widget):
+                    found = []
+                    for child in widget.winfo_children():
+                        with contextlib.suppress(tk.TclError):
+                            found.append(str(child.cget("text")))
+                        found.extend(_collect_label_texts(child))
+                    return found
+
+                labels = " ".join(_collect_label_texts(about_dlg))
+                self.assertIn("Rudra Bandekar", labels)
+                self.assertIn("Unsigned", labels)
+                self.assertIn("Python Software Foundation", labels)
+                self.assertIn("not affiliated", labels.lower())
+                self.assertLessEqual(about_dlg.winfo_reqwidth(), 520)
+                self.assertLessEqual(about_dlg.winfo_reqheight(), 510)
                 about_dlg.destroy()
             finally:
                 self._teardown(root, ctx, app)

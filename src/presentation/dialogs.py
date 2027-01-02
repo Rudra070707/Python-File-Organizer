@@ -7,7 +7,13 @@ from collections.abc import Callable, Sequence
 from tkinter import messagebox, ttk
 
 if __package__ and "." in __package__:
-    from ..brand import PRODUCT_FULL_NAME, PRODUCT_LICENSE, PRODUCT_NAME
+    from ..brand import (
+        PRODUCT_AUTHOR,
+        PRODUCT_FULL_NAME,
+        PRODUCT_LICENSE,
+        PRODUCT_NAME,
+        TRADEMARK_NOTICE,
+    )
     from ..core.profiles import normalize_profile_description, normalize_profile_name
     from ..core.quarantine import QuarantinePlan
     from ..core.rules import (
@@ -18,7 +24,13 @@ if __package__ and "." in __package__:
         validate_custom_category_name,
     )
 else:
-    from brand import PRODUCT_FULL_NAME, PRODUCT_LICENSE, PRODUCT_NAME
+    from brand import (
+        PRODUCT_AUTHOR,
+        PRODUCT_FULL_NAME,
+        PRODUCT_LICENSE,
+        PRODUCT_NAME,
+        TRADEMARK_NOTICE,
+    )
     from core.profiles import normalize_profile_description, normalize_profile_name
     from core.quarantine import QuarantinePlan
     from core.rules import (
@@ -908,6 +920,16 @@ def confirm_quarantine_duplicates(
     return dialog.confirmed
 
 
+def _apply_responsive_geometry(dialog: tk.Toplevel, base_w: int, base_h: int) -> None:
+    """Ensure dialogs preserve compact 100% sizing while growing safely at higher DPI."""
+    dialog.update_idletasks()
+    max_w = max(base_w, dialog.winfo_screenwidth() - 40)
+    max_h = max(base_h, dialog.winfo_screenheight() - 80)
+    target_w = min(max_w, max(base_w, dialog.winfo_reqwidth()))
+    target_h = min(max_h, max(base_h, dialog.winfo_reqheight()))
+    dialog.geometry(f"{target_w}x{target_h}")
+
+
 class ContextHelpDialog(tk.Toplevel):
     """Five-part contextual screen explanation opened by each screen's ``?`` button."""
 
@@ -1002,6 +1024,7 @@ class ContextHelpDialog(tk.Toplevel):
         tw.insert("end", f"  {entry.precautions}  \n", "warn")
         tw.configure(state="disabled")
 
+        _apply_responsive_geometry(self, 560, 500)
         self.bind("<Escape>", lambda _e: self.destroy())
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
@@ -1058,7 +1081,8 @@ class OnboardingDialog(tk.Toplevel):
         self.title(f"Quick Tour — {PRODUCT_FULL_NAME}")
         self.configure(bg=palette.bg)
         self.geometry("560x410")
-        self.resizable(False, False)
+        self.minsize(480, 360)
+        self.resizable(True, True)
         self.transient(parent.winfo_toplevel())
         self.grab_set()
 
@@ -1069,6 +1093,21 @@ class OnboardingDialog(tk.Toplevel):
 
         outer = tk.Frame(self, bg=palette.bg, padx=26, pady=22)
         outer.pack(fill="both", expand=True)
+
+        # Pack bottom controls and dots first so navigation stays reachable at high DPI.
+        nav = tk.Frame(outer, bg=palette.bg)
+        nav.pack(side="bottom", fill="x")
+        self.skip_btn = ttk.Button(nav, text="Skip Tour", style="TButton", command=self._skip)
+        self.skip_btn.pack(side="left")
+        self.next_btn = ttk.Button(
+            nav, text="Next \u2192", style="Accent.TButton", command=self._next
+        )
+        self.next_btn.pack(side="right")
+        self.back_btn = ttk.Button(nav, text="\u2190 Back", style="TButton", command=self._back)
+        self.back_btn.pack(side="right", padx=(0, 8))
+
+        self._dots = tk.Canvas(outer, height=20, bg=palette.bg, bd=0, highlightthickness=0)
+        self._dots.pack(side="bottom", fill="x", pady=(14, 10))
 
         self._card = tk.Frame(
             outer,
@@ -1122,21 +1161,8 @@ class OnboardingDialog(tk.Toplevel):
         )
         self._body_lbl.pack(expand=True)
 
-        self._dots = tk.Canvas(outer, height=20, bg=palette.bg, bd=0, highlightthickness=0)
-        self._dots.pack(fill="x", pady=(14, 10))
-
-        nav = tk.Frame(outer, bg=palette.bg)
-        nav.pack(fill="x")
-        self.skip_btn = ttk.Button(nav, text="Skip Tour", style="TButton", command=self._skip)
-        self.skip_btn.pack(side="left")
-        self.next_btn = ttk.Button(
-            nav, text="Next \u2192", style="Accent.TButton", command=self._next
-        )
-        self.next_btn.pack(side="right")
-        self.back_btn = ttk.Button(nav, text="\u2190 Back", style="TButton", command=self._back)
-        self.back_btn.pack(side="right", padx=(0, 8))
-
         self._render()
+        _apply_responsive_geometry(self, 560, 410)
         self.bind("<Escape>", lambda _e: self._skip())
         self.protocol("WM_DELETE_WINDOW", self._skip)
 
@@ -1207,13 +1233,36 @@ class AboutDialog(tk.Toplevel):
         super().__init__(parent)
         self.title(f"About {PRODUCT_FULL_NAME}")
         self.configure(bg=palette.bg)
-        self.geometry("500x400")
-        self.resizable(False, False)
+        self.geometry("520x510")
+        self.minsize(460, 420)
+        self.resizable(True, True)
         self.transient(parent.winfo_toplevel())
         self.grab_set()
 
         outer = tk.Frame(self, bg=palette.bg, padx=24, pady=20)
         outer.pack(fill="both", expand=True)
+
+        # Pack bottom buttons and trademark notice first so controls remain reachable at high DPI.
+        btns = tk.Frame(outer, bg=palette.bg)
+        btns.pack(side="bottom", fill="x", pady=(14, 0))
+        if on_open_logs is not None:
+            ttk.Button(btns, text="Open Logs Folder", style="TButton", command=on_open_logs).pack(
+                side="left"
+            )
+        ttk.Button(btns, text="Close", style="Accent.TButton", command=self.destroy).pack(
+            side="right"
+        )
+
+        tk.Label(
+            outer,
+            text=TRADEMARK_NOTICE,
+            anchor="w",
+            justify="left",
+            wraplength=472,
+            bg=palette.bg,
+            fg=palette.text_muted,
+            font=(get_ui_font(), 8),
+        ).pack(side="bottom", fill="x", pady=(10, 0))
 
         header = tk.Frame(outer, bg=palette.bg)
         header.pack(fill="x", pady=(0, 14))
@@ -1250,7 +1299,9 @@ class AboutDialog(tk.Toplevel):
             else "Disabled on POSIX (NOT_UNDOABLE)"
         )
         info = [
+            ("Publisher:", PRODUCT_AUTHOR),
             ("Privacy:", "100% offline — zero uploads, zero telemetry"),
+            ("Signing:", "Unsigned — verify SHA-256 from official GitHub Releases"),
             ("Runtime:", "Python standard library + Tkinter (zero runtime deps)"),
             ("Persistent Undo:", undo_txt),
             ("Data folder:", data_dir),
@@ -1273,21 +1324,13 @@ class AboutDialog(tk.Toplevel):
                 text=value,
                 anchor="w",
                 justify="left",
-                wraplength=280,
+                wraplength=300,
                 bg=palette.surface,
                 fg=palette.text,
                 font=(get_ui_font(), 9),
             ).pack(side="left", fill="x", expand=True)
 
-        btns = tk.Frame(outer, bg=palette.bg)
-        btns.pack(fill="x", pady=(14, 0))
-        if on_open_logs is not None:
-            ttk.Button(btns, text="Open Logs Folder", style="TButton", command=on_open_logs).pack(
-                side="left"
-            )
-        ttk.Button(btns, text="Close", style="Accent.TButton", command=self.destroy).pack(
-            side="right"
-        )
+        _apply_responsive_geometry(self, 520, 510)
         self.bind("<Escape>", lambda _e: self.destroy())
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 

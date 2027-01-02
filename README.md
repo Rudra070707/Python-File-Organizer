@@ -59,11 +59,11 @@ Genuine captures from the **v2.0.0** desktop application across Light and Dark t
 ## Installation (Windows)
 
 1. Download **`FileOrganizer-v2.0.0-Windows.zip`** (and optionally `SHA256SUMS.txt`) from the [v2.0.0 Release page](https://github.com/Rudra070707/Python-File-Organizer/releases/tag/v2.0.0).
-2. *(Recommended)* Verify the file checksum in PowerShell:
+2. *(Recommended)* Verify the downloaded file's SHA-256 checksum in PowerShell:
    ```powershell
-   Get-FileHash -Path .\FileOrganizer-v2.0.0-Windows.zip -Algorithm SHA256
+   Get-FileHash -LiteralPath "PATH_TO_FILE" -Algorithm SHA256
    ```
-   Confirm it matches `a3bc8ed3a7c6f67f495268511e84abea1f383d7ab7c7e56f4acde30e96dbbf09`.
+   Replace `PATH_TO_FILE` with the full path to your downloaded ZIP (for example, `.\FileOrganizer-v2.0.0-Windows.zip`) and compare the returned hash against the matching entry in `SHA256SUMS.txt` on the official GitHub Release page (for `v2.0.0`: `a3bc8ed3a7c6f67f495268511e84abea1f383d7ab7c7e56f4acde30e96dbbf09`).
 3. Extract the **entire** ZIP archive. Keep the **`_internal`** folder right next to **`FileOrganizer.exe`**.
 4. Open the extracted `FileOrganizer` folder and double-click **`FileOrganizer.exe`**.
 
@@ -89,7 +89,7 @@ For step-by-step instructions covering every screen, read the **[Complete User G
 - **Symlink & junction protection** — unexpected symbolic links and Windows NTFS junctions below your selected folder are rejected.
 - **No permanent deletion** — Duplicate Finder is read-only; Quarantine only moves explicitly selected copies into `.file_organizer_quarantine\<operation_id>\` so they can be restored.
 - **Crash-safe recovery (Windows)** — Persistent Undo uses write-ahead journaling (`history.undo_journal.json`) and refuses to overwrite unresolved recovery state.
-- **Unsigned executable notice** — `FileOrganizer.exe` is **not digitally signed**. Windows Defender SmartScreen may display an "Unknown publisher" warning on first launch. Only download from the official GitHub release above and verify `SHA256SUMS.txt`.
+- **Unsigned executable notice** — `FileOrganizer.exe` is **not digitally signed**. Windows may display an **"Unknown publisher"** prompt and Windows Defender SmartScreen reputation warnings on first launch. **SHA-256 verifies file integrity (that bytes match the published file), not publisher identity.** Antivirus detection and code-signing status are separate matters. Only download release files from the official GitHub repository (`https://github.com/Rudra070707/Python-File-Organizer/releases`) and compare against the published `SHA256SUMS.txt`. Zero-cost signing via **SignPath Foundation** remains a future investigation (subject to eligibility and approval; not applied or configured).
 - **Backup recommendation** — Always keep backups of irreplaceable files before organizing or quarantining folders.
 
 Read [`SECURITY.md`](SECURITY.md) for full details and vulnerability reporting.
@@ -107,7 +107,7 @@ Read [`SECURITY.md`](SECURITY.md) for full details and vulnerability reporting.
 
 ## Troubleshooting
 
-- **SmartScreen "Unknown publisher" warning:** Expected for unsigned open-source builds. Verify the download URL and SHA-256 checksum before continuing.
+- **SmartScreen "Unknown publisher" warning:** Expected for unsigned open-source builds; SmartScreen reputation warnings may also appear on new releases. Download only from the official GitHub Releases page and verify the SHA-256 checksum (note: SHA-256 confirms file integrity, not publisher identity).
 - **App won't start / missing DLL or Tcl error:** Make sure you extracted the entire ZIP and did not move `FileOrganizer.exe` away from `_internal\`.
 - **"Already Running" message:** Windows single-instance protection stops a second window from corrupting `%LOCALAPPDATA%\FileOrganizer\`. Close the open instance first.
 - **Recovery warning banner on startup:** Do **not** delete `history.undo_journal.json`. See [Troubleshooting in `USER_GUIDE.md`](USER_GUIDE.md#14-troubleshooting).
@@ -150,7 +150,7 @@ Verified test baseline for `v2.0.0`: `482 passed, 14 skipped, 524 subtests passe
 
 ## Known Limitations
 
-- **Unsigned Windows binary** — Windows SmartScreen may show an unknown-publisher warning.
+- **Unsigned Windows binary** — `FileOrganizer.exe` is not digitally signed; Windows may display "Unknown publisher" and SmartScreen reputation warnings. Free signing via SignPath Foundation is a future investigation only.
 - **Clean Windows 10 & Windows 11 VMs** — Clean-VM testing without Python installed has not yet been executed; Windows 10 compatibility is not claimed from Windows 11 testing.
 - **Privileged NTFS tests** — 14 real symlink (`WinError 1314`), NTFS junction (`WinError 5`), and hard-link (`WinError 5`) tests remain skipped in unprivileged environments (unit/mock equivalents pass).
 - **Frozen `.exe` click-through automation** — Startup, rendering, single-instance blocking, recovery banners, logging, and shutdown were verified on the frozen `.exe`; automated mouse-click walkthrough across all 7 views inside the frozen `.exe` remains a manual check.
@@ -158,6 +158,8 @@ Verified test baseline for `v2.0.0`: `482 passed, 14 skipped, 524 subtests passe
 
 ---
 
-## License
+## License, Publisher & Trademark Notice
 
-Licensed under the **MIT License** — see [`LICENSE`](LICENSE). Third-party runtime notices are included in [`packaging/THIRD_PARTY_NOTICES.txt`](packaging/THIRD_PARTY_NOTICES.txt) and bundled inside `_internal\` of the Windows release.
+- **Publisher:** Rudra Bandekar
+- **License:** Licensed under the **MIT License** — see [`LICENSE`](LICENSE). Third-party runtime notices are included in [`packaging/THIRD_PARTY_NOTICES.txt`](packaging/THIRD_PARTY_NOTICES.txt) and bundled inside `_internal\` of the Windows release.
+- **Trademark attribution:** "Python" is a trademark or registered trademark of the Python Software Foundation. **Python File Organizer** (short name: **File Organizer**) is an independent open-source project by **Rudra Bandekar** and is not affiliated with, sponsored by, endorsed by, or certified by the Python Software Foundation. See the [Python Software Foundation Trademark Usage Policy](https://www.python.org/psf/trademarks/). No trademark registration or legal clearance is claimed for the project name.

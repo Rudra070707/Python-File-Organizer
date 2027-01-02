@@ -37,9 +37,33 @@ class TestBrandMetadataAndCompatibility(unittest.TestCase):
             brand.PRODUCT_LICENSE,
             brand.PRODUCT_TAGLINE,
             brand.REPO_URL,
+            brand.TRADEMARK_NOTICE,
         ):
             self.assertIsInstance(value, str)
             self.assertTrue(value.strip())
+
+    def test_approved_brand_identity_and_trademark_notice(self) -> None:
+        self.assertEqual(brand.PRODUCT_NAME, "File Organizer")
+        self.assertEqual(brand.PRODUCT_FULL_NAME, "Python File Organizer")
+        self.assertEqual(brand.PRODUCT_AUTHOR, "Rudra Bandekar")
+        notice = brand.TRADEMARK_NOTICE
+        self.assertIn("Python", notice)
+        self.assertIn("Python Software Foundation", notice)
+        self.assertIn(brand.PRODUCT_AUTHOR, notice)
+        self.assertIn("independent", notice.lower())
+        self.assertIn("not affiliated", notice.lower())
+        self.assertIn("endorsed", notice.lower())
+        self.assertNotIn("with permission", notice.lower())
+
+    def test_readme_documents_trademark_and_unsigned_policy(self) -> None:
+        readme_path = Path(__file__).resolve().parent.parent / "README.md"
+        text = readme_path.read_text(encoding="utf-8")
+        self.assertIn("Python Software Foundation", text)
+        self.assertIn("https://www.python.org/psf/trademarks/", text)
+        self.assertIn('Get-FileHash -LiteralPath "PATH_TO_FILE" -Algorithm SHA256', text)
+        self.assertIn("not publisher identity", text)
+        self.assertIn("not affiliated", text.lower())
+        self.assertNotIn("with permission", text.lower())
 
     def test_compatibility_locked_identifiers_preserved(self) -> None:
         # Must remain unchanged unless a tested, reversible migration ships.

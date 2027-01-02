@@ -119,7 +119,7 @@ This full reference is also available offline inside the app under **Help & Lear
 - **Name collision error:** Click **Refresh** to rebuild the preview safely without overwriting existing files.
 - **Startup recovery warning banner:** **Never delete `history.undo_journal.json`.** Restart the app to let startup recovery reconcile interrupted operations, or open **About → Open Logs Folder** to inspect redacted logs (`%LOCALAPPDATA%\FileOrganizer\logs\file-organizer.log`).
 - **"Already Running" dialog:** Windows single-instance protection prevents concurrent writes to your data folder. Close the open window first.
-- **SmartScreen "Unknown publisher":** Development and standalone builds are currently unsigned. Verify SHA-256 checksums before running official release downloads.
+- **SmartScreen "Unknown publisher":** Releases are currently **not digitally signed**, so Windows may display "Unknown publisher" and SmartScreen reputation warnings. Download only from `https://github.com/Rudra070707/Python-File-Organizer/releases` and verify file integrity with `Get-FileHash -LiteralPath "PATH_TO_FILE" -Algorithm SHA256` against the release's `SHA256SUMS.txt` (SHA-256 verifies file integrity, not publisher identity; antivirus scanning is separate).
 
 ---
 
@@ -132,6 +132,8 @@ This full reference is also available offline inside the app under **Help & Lear
 
 ## 11. Current Limitations (`3.0.0.dev0`)
 
-- Unreleased development build; binary is unsigned.
-- Clean Windows 10/11 VM testing, elevated local NTFS runs (all `14` symlink/junction/hard-link tests passed on GitHub Actions `windows-latest` CI across Python `3.11`–`3.13`), native `125%–200%` DPI / High Contrast / NVDA testing, Inno Setup compilation, and trademark clearance remain pending external release gates.
+- Unreleased development build (`3.0.0.dev0`); `v2.0.0` remains the latest published stable release. Initial public `v3.0.0` release is planned as unsigned with published SHA-256 checksums under `B-4` Option C (SignPath Foundation remains a future investigation, not yet applied).
+- Owner approved retaining `Python File Organizer` / `File Organizer` published by `Rudra Bandekar` with PSF trademark attribution under `B-7` Option 3 (no legal trademark clearance claimed; commercial use of `"Python"` requires PSF approval).
+- Clean Windows 10/11 VM testing (`B-2`, deferred), elevated local NTFS runs (all `14` symlink/junction/hard-link tests passed on GitHub Actions `windows-latest` CI across Python `3.11`–`3.13` at `f03655c`, not yet re-run on subsequent edits), live OS installer lifecycle testing (`B-3` — Inno Setup `6.7.4` compiles and passes a `37/37` compiled PascalScript harness, but live install/reinstall/upgrade/downgrade/silent/Restart Manager/uninstall remains untested), and manual accessibility testing (`B-5` — live `NVDA`, `Narrator`, `Accessibility Insights`, Windows High Contrast, `Magnifier`, and physical `125%–200%` / mixed-DPI testing) remain pending external release gates.
+- Accessibility implementation limits: Tkinter/ttk `8.6` exposes limited native Windows UIA metadata, `theme.py` uses System DPI rather than Per-Monitor v2, and Windows High Contrast (`SPI_GETHIGHCONTRAST`) is not yet queried.
 - Persistent Undo and Duplicate Quarantine are Windows-only.

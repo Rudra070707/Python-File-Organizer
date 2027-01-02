@@ -1,12 +1,15 @@
 # v3.0 Product Brand Approval Package
 
-**Status:** **NO BRAND APPROVED — NO LEGAL CLEARANCE CLAIMED**
+**Status:** **B-7 OPTION 3 OWNER-APPROVED FOR INITIAL FREE MIT `v3.0.0` — NO LEGAL TRADEMARK CLEARANCE CLAIMED**
 
-**Current Public Display Name:** `File Organizer` (`3.0.0.dev0`, centralized in `src/brand.py`)
+- **Approved Product Name:** `Python File Organizer` (short name: `File Organizer`)
+- **Approved Publisher:** `Rudra Bandekar`
+- **Approved Policy:** Retain existing product identity with Python Software Foundation (PSF) trademark attribution and non-endorsement notice (`TRADEMARK_NOTICE` in `src/brand.py`, `AboutDialog`, `README.md`, `SECURITY.md`). Do not purchase a domain or rename compatibility-locked identifiers.
+- **Commercial / Store Trigger:** Any commercial use of `"Python"` in a product name requires prior written PSF approval (`https://www.python.org/psf/trademarks/`). Revisit Option 2 (distinctive rebrand after live IP India / WIPO / USPTO / EUIPO clearance) before monetizing or submitting to Microsoft Store.
 
 ---
 
-## 1. Prior Screening Summary (34 Candidates Evaluated)
+## 1. Historical Screening Record (34 Candidates — Retained for Future Reference)
 
 Previously disqualified due to software/package/product/trademark collisions:
 - **Ordinex** — overlapping software-name collisions.

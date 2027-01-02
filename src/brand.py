@@ -1,9 +1,10 @@
 """Single source of truth for product branding and legacy compatibility IDs.
 
 Separates:
-  1. Public-facing display branding (safe to update once a final brand name is
-     cleared and approved; currently kept as ``File Organizer`` / ``Python File
-     Organizer`` pending final brand/trademark approval).
+  1. Public-facing display branding (owner-approved under B-7 Option 3:
+     retained as ``File Organizer`` / ``Python File Organizer`` published by
+     ``Rudra Bandekar`` with Python Software Foundation trademark attribution
+     and non-endorsement notice; no legal trademark clearance claimed).
   2. Compatibility-locked storage, IPC, quarantine, and export identifiers.
      Do NOT change compatibility-locked constants without a tested, reversible
      migration strategy covering existing user data, Undo journals, and
@@ -21,6 +22,12 @@ PRODUCT_AUTHOR = "Rudra Bandekar"
 PRODUCT_LICENSE = "MIT License"
 PRODUCT_TAGLINE = "Offline, safe file organization for Windows"
 REPO_URL = "https://github.com/Rudra070707/Python-File-Organizer"
+TRADEMARK_NOTICE = (
+    '"Python" is a trademark or registered trademark of the Python Software '
+    "Foundation. Python File Organizer is an independent open-source project "
+    "by Rudra Bandekar and is not affiliated with, sponsored by, endorsed by, "
+    "or certified by the Python Software Foundation."
+)
 
 # ---------------------------------------------------------------------------
 # 2. Compatibility-locked identifiers (preserve for v2.0 / v3.0 data safety)
@@ -43,4 +50,5 @@ __all__ = [
     "PRODUCT_TAGLINE",
     "QUARANTINE_DIR_NAME",
     "REPO_URL",
+    "TRADEMARK_NOTICE",
 ]

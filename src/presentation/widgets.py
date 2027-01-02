@@ -633,6 +633,7 @@ class ViewHeader(tk.Frame):
                 activebackground=palette.accent_soft,
                 activeforeground=palette.accent,
                 highlightbackground=palette.border_strong,
+                highlightcolor=palette.accent,
             )
 
 
@@ -772,6 +773,9 @@ class CollapsibleSection(tk.Frame):
             activebackground=bg,
             activeforeground=palette.accent_hover,
             font=(get_ui_font(), 9, "bold"),
+            highlightthickness=1,
+            highlightbackground=bg,
+            highlightcolor=palette.accent,
         )
         self.toggle_btn.pack(fill="x")
         self.content = tk.Frame(self, bg=bg, bd=0, highlightthickness=0)
@@ -815,6 +819,8 @@ class CollapsibleSection(tk.Frame):
             fg=palette.accent,
             activebackground=bg,
             activeforeground=palette.accent_hover,
+            highlightbackground=bg,
+            highlightcolor=palette.accent,
         )
         self.content.configure(bg=bg)
 

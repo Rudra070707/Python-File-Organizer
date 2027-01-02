@@ -910,7 +910,7 @@ HELP_ARTICLES: tuple[HelpArticle, ...] = (
             HelpBlock(
                 "bullets",
                 (
-                    "SmartScreen 'Unknown publisher' — unsigned open-source builds trigger this prompt. Always verify SHA256SUMS.txt from the official GitHub Release first.",
+                    "SmartScreen 'Unknown publisher' — unsigned open-source builds may trigger SmartScreen reputation warnings. Always download from the official GitHub Release and verify SHA256SUMS.txt (SHA-256 checks file integrity, not publisher identity; antivirus scanning is separate).",
                     "'Already Running' dialog — Windows single-instance protection stops two windows from corrupting saved history/settings at once. Close the open window first.",
                     "Recovery journal warning — do NOT delete history.undo_journal.json. Check the banner text and logs first so recovery evidence is preserved.",
                 ),
