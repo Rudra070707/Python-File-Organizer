@@ -1886,14 +1886,16 @@ class FileOrganizerV2App:
 
         folder = self.selected_folder
         strategy = self.settings.duplicate_strategy
+        organizer_service = self.organizer_service
+        event_queue = self._event_queue
         cancel_event = threading.Event()
 
         def worker() -> OrganizationPlan:
-            return self.organizer_service.create_plan(
+            return organizer_service.create_plan(
                 folder,
                 duplicate_strategy=strategy,
                 cancel_event=cancel_event,
-                progress_callback=lambda ev: self._event_queue.put(("progress", ev)),
+                progress_callback=lambda ev: event_queue.put(("progress", ev)),
             )
 
         self._start_worker("Preview", worker, cancel_event=cancel_event)
@@ -1904,14 +1906,16 @@ class FileOrganizerV2App:
         self._post_organize_banner = None
         folder = self.selected_folder
         strategy = self.settings.duplicate_strategy
+        organizer_service = self.organizer_service
+        event_queue = self._event_queue
         cancel_event = threading.Event()
 
         def worker() -> DryRunResult:
-            return self.organizer_service.dry_run(
+            return organizer_service.dry_run(
                 folder,
                 duplicate_strategy=strategy,
                 cancel_event=cancel_event,
-                progress_callback=lambda ev: self._event_queue.put(("progress", ev)),
+                progress_callback=lambda ev: event_queue.put(("progress", ev)),
             )
 
         self._start_worker("Dry Run", worker, cancel_event=cancel_event)
@@ -1937,14 +1941,16 @@ class FileOrganizerV2App:
         ):
             return
 
+        organizer_service = self.organizer_service
+        event_queue = self._event_queue
         cancel_event = threading.Event()
 
         def worker():
-            return self.organizer_service.execute_plan(
+            return organizer_service.execute_plan(
                 plan,
                 dry_run=False,
                 cancel_event=cancel_event,
-                progress_callback=lambda ev: self._event_queue.put(("progress", ev)),
+                progress_callback=lambda ev: event_queue.put(("progress", ev)),
             )
 
         self._start_worker("Organize", worker, cancel_event=cancel_event)
@@ -2032,13 +2038,15 @@ class FileOrganizerV2App:
         self._analytics_generation += 1
         generation = self._analytics_generation
         self._active_analytics_generation = generation
+        analytics_service = self.analytics_service
+        event_queue = self._event_queue
         cancel_event = threading.Event()
 
         def worker() -> tuple[int, AnalyticsResult]:
-            result = self.analytics_service.analyze_folder(
+            result = analytics_service.analyze_folder(
                 folder,
                 cancel_event=cancel_event,
-                progress_callback=lambda ev: self._event_queue.put(("progress", ev)),
+                progress_callback=lambda ev: event_queue.put(("progress", ev)),
             )
             return (generation, result)
 
@@ -2240,24 +2248,26 @@ class FileOrganizerV2App:
         self._duplicates_generation += 1
         generation = self._duplicates_generation
         self._active_duplicates_generation = generation
+        duplicate_service = self.duplicate_service
+        event_queue = self._event_queue
         cancel_event = threading.Event()
         is_multi = len(folders) > 1
         recursive = self.duplicates_view.recursive_enabled
 
         def worker() -> tuple[int, DuplicateScanResult]:
             if is_multi:
-                result = self.duplicate_service.scan_folders(
+                result = duplicate_service.scan_folders(
                     folders,
                     recursive=recursive,
                     cancel_event=cancel_event,
-                    progress_callback=lambda ev: self._event_queue.put(("progress", ev)),
+                    progress_callback=lambda ev: event_queue.put(("progress", ev)),
                 )
             else:
-                result = self.duplicate_service.scan_folder(
+                result = duplicate_service.scan_folder(
                     folders[0],
                     recursive=recursive,
                     cancel_event=cancel_event,
-                    progress_callback=lambda ev: self._event_queue.put(("progress", ev)),
+                    progress_callback=lambda ev: event_queue.put(("progress", ev)),
                 )
             return (generation, result)
 
@@ -2377,14 +2387,16 @@ class FileOrganizerV2App:
         if not confirm_quarantine_duplicates(self.root, self.palette, plan):
             return
 
+        quarantine_service = self.quarantine_service
+        event_queue = self._event_queue
         cancel_event = threading.Event()
 
         def worker() -> QuarantineResult:
-            return self.quarantine_service.execute_quarantine(
+            return quarantine_service.execute_quarantine(
                 plan,
                 scan_result=scan_result,
                 cancel_event=cancel_event,
-                progress_callback=lambda ev: self._event_queue.put(("progress", ev)),
+                progress_callback=lambda ev: event_queue.put(("progress", ev)),
             )
 
         self._start_worker("Quarantine", worker, cancel_event=cancel_event)
@@ -2773,8 +2785,10 @@ class FileOrganizerV2App:
         ):
             return
 
+        history_service = self.history_service
+
         def worker() -> UndoResult:
-            return self.history_service.undo_operation(operation_id)
+            return history_service.undo_operation(operation_id)
 
         self._start_worker("Undo", worker, cancel_event=None)
 
@@ -2802,13 +2816,15 @@ class FileOrganizerV2App:
 
         safe_log(self.logger, logging.INFO, "ui_worker_started", op=op_name)
 
+        event_queue = self._event_queue
+
         def target() -> None:
             try:
                 result = fn()
             except BaseException as error:
-                self._event_queue.put(("error", op_name, error))
+                event_queue.put(("error", op_name, error))
             else:
-                self._event_queue.put(("success", op_name, result))
+                event_queue.put(("success", op_name, result))
 
         # Non-daemon thread so rollback/journal writes are never truncated on exit.
         thread = threading.Thread(
