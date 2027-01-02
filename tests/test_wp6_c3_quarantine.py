@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import threading
+import time
 import tkinter as tk
+import traceback
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -536,8 +542,103 @@ class TestWP6C3FaultInjectionRecoveryAndUndoConflicts(unittest.TestCase):
             self.assertEqual(f3.read_bytes(), orig)
 
 
+def _format_worker_stack(worker: threading.Thread) -> str:
+    """Capture a plain-string stack snapshot without retaining live frames."""
+    ident = worker.ident
+    if ident is None:
+        return "<no thread ident>"
+    frames: dict[int, object] | None = None
+    frame: object = None
+    try:
+        frames = sys._current_frames()
+        frame = frames.get(ident)
+        if frame is None:
+            return "<frame unavailable>"
+        return "".join(traceback.format_stack(frame)).strip()  # type: ignore[arg-type]
+    finally:
+        del frame, frames
+
+
+def _worker_diagnostics(
+    app: FileOrganizerV2App, worker: threading.Thread, *, label: str, elapsed_s: float
+) -> str:
+    cancel_ev = app._cancel_event
+    journal_exists = app.history_service.journal_path.exists()
+    stack = _format_worker_stack(worker)
+    return (
+        f"Worker '{label}' remained alive after {elapsed_s:.2f}s "
+        f"(op={app._active_op!r}, thread={worker.name!r}, ident={worker.ident}, "
+        f"alive={worker.is_alive()}, queue_size={app._event_queue.qsize()}, "
+        f"cancel_set={cancel_ev.is_set() if cancel_ev is not None else None}, "
+        f"journal_exists={journal_exists}).\nWorker stack:\n{stack}"
+    )
+
+
+def _wait_for_worker(app: FileOrganizerV2App, *, label: str, timeout: float = 5.0) -> None:
+    """Join the active worker deterministically and fail loudly if it stays alive."""
+    worker = app._active_worker
+    if worker is None:
+        return
+    t0 = time.perf_counter()
+    worker.join(timeout=timeout)
+    if worker.is_alive():
+        elapsed_s = time.perf_counter() - t0
+        raise AssertionError(_worker_diagnostics(app, worker, label=label, elapsed_s=elapsed_s))
+
+
+def _shutdown_app_safely(
+    root: tk.Tk | None,
+    app: FileOrganizerV2App | None,
+    *,
+    release_events: tuple[threading.Event, ...] = (),
+    grace_timeout: float = 15.0,
+) -> bool:
+    """Release gates, join any live worker before teardown, and close the app safely."""
+    for ev in release_events:
+        ev.set()
+
+    worker_stopped = True
+    if app is not None:
+        worker = app._active_worker
+        if worker is not None and worker.is_alive():
+            if app._cancel_event is not None:
+                app._cancel_event.set()
+            worker.join(timeout=grace_timeout)
+            if worker.is_alive():
+                worker_stopped = False
+                warnings.warn(
+                    f"Skipping Tk root destruction because worker {worker.name!r} remained alive "
+                    f"after {grace_timeout:.1f}s cleanup grace wait.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        if worker_stopped:
+            if app._active_op is not None:
+                app._active_worker = None
+                app._active_op = None
+                app._cancel_event = None
+            app.close_application()
+        logger = app.logger
+        for h in list(logger.handlers):
+            logger.removeHandler(h)
+            h.close()
+    elif root is not None:
+        with contextlib.suppress(tk.TclError):
+            root.destroy()
+    return worker_stopped
+
+
 @unittest.skipUnless(safe_fs.is_persistent_undo_supported(), "Windows persistent Undo only")
 class TestWP6C3GuiIntegrationAndDataIsolation(unittest.TestCase):
+    def setUp(self) -> None:
+        # Finalize any uncollected Tk cycles from earlier tests on the main thread
+        # before spawning background workers (Python cyclic GC on a worker thread
+        # hits ~1.1s per Variable.__del__ and Tcl_AsyncDelete).
+        gc.collect()
+
+    def tearDown(self) -> None:
+        gc.collect()
+
     def test_gui_end_to_end_quarantine_history_undo_and_data_isolation(self) -> None:
         with (
             tempfile.TemporaryDirectory(prefix="wp6_c3_gui_data_") as data_dir,
@@ -570,8 +671,7 @@ class TestWP6C3GuiIntegrationAndDataIsolation(unittest.TestCase):
 
                 # Scan in background worker.
                 app.run_duplicates_scan()
-                if app._active_worker is not None:
-                    app._active_worker.join(timeout=5.0)
+                _wait_for_worker(app, label="duplicates_scan", timeout=5.0)
                 app._poll_queue()
 
                 # Starts unselected; Quarantine disabled.
@@ -603,8 +703,7 @@ class TestWP6C3GuiIntegrationAndDataIsolation(unittest.TestCase):
                     mock.patch("src.presentation.app.show_info"),
                 ):
                     app.run_quarantine()
-                    if app._active_worker is not None:
-                        app._active_worker.join(timeout=5.0)
+                    _wait_for_worker(app, label="quarantine", timeout=5.0)
                     app._poll_queue()
 
                 self.assertTrue(f1.exists())
@@ -632,8 +731,7 @@ class TestWP6C3GuiIntegrationAndDataIsolation(unittest.TestCase):
                     mock.patch("src.presentation.app.show_error") as spy_err,
                 ):
                     app.run_undo(op.operation_id)
-                    if app._active_worker is not None:
-                        app._active_worker.join(timeout=5.0)
+                    _wait_for_worker(app, label="undo", timeout=5.0)
                     app._poll_queue()
                 spy_err.assert_not_called()
                 self.assertTrue(f2.exists())
@@ -665,12 +763,10 @@ class TestWP6C3GuiIntegrationAndDataIsolation(unittest.TestCase):
                     root.geometry(f"{w}x{h}")
                     root.update_idletasks()
             finally:
-                try:
-                    root.destroy()
-                finally:
-                    for h in list(app.logger.handlers):
-                        app.logger.removeHandler(h)
-                        h.close()
+                worker_stopped = _shutdown_app_safely(root, app)
+                if worker_stopped:
+                    del app, ctx, root
+                    gc.collect()
 
     def test_concurrency_guard_and_history_refresh_deferred_during_quarantine(self) -> None:
         with (
@@ -686,18 +782,17 @@ class TestWP6C3GuiIntegrationAndDataIsolation(unittest.TestCase):
             root.withdraw()
             ctx = build_startup_context(base_dir=data_dir)
             app = FileOrganizerV2App(root, ctx)
+            release = threading.Event()
             try:
                 app.show_view("duplicates")
                 app.duplicates_folder = str(src)
                 app.duplicates_view.set_folder(str(src))
                 app.run_duplicates_scan()
-                if app._active_worker is not None:
-                    app._active_worker.join(timeout=5.0)
+                _wait_for_worker(app, label="duplicates_scan", timeout=5.0)
                 app._poll_queue()
                 app.duplicates_view.set_path_selected(str(f2), True)
 
                 entered = threading.Event()
-                release = threading.Event()
                 real_exec = app.quarantine_service.execute_quarantine
 
                 def gated_exec(*args, **kwargs):
@@ -731,17 +826,154 @@ class TestWP6C3GuiIntegrationAndDataIsolation(unittest.TestCase):
                     spy_rec.assert_not_called()
 
                     release.set()
-                    if app._active_worker is not None:
-                        app._active_worker.join(timeout=5.0)
+                    _wait_for_worker(app, label="quarantine", timeout=5.0)
                     app._poll_queue()
                     self.assertFalse(f2.exists())
             finally:
-                try:
-                    root.destroy()
-                finally:
-                    for h in list(app.logger.handlers):
-                        app.logger.removeHandler(h)
-                        h.close()
+                worker_stopped = _shutdown_app_safely(root, app, release_events=(release,))
+                if worker_stopped:
+                    del app, ctx, root
+                    gc.collect()
+
+    def test_worker_closures_do_not_capture_app_or_tk_objects(self) -> None:
+        with (
+            tempfile.TemporaryDirectory(prefix="wp6_c3_clos_data_") as data_dir,
+            tempfile.TemporaryDirectory(prefix="wp6_c3_clos_src_") as src_dir,
+        ):
+            src = Path(src_dir)
+            _f1, f2, _f3 = _seed_duplicates(src)
+            try:
+                root = tk.Tk()
+            except tk.TclError as error:
+                self.skipTest(f"Tk display unavailable: {error}")
+            root.withdraw()
+            ctx = build_startup_context(base_dir=data_dir)
+            app = FileOrganizerV2App(root, ctx)
+            captured: list[tuple[str, object]] = []
+
+            def spy_start(op_name, fn, *, cancel_event):
+                captured.append((op_name, fn))
+                return False
+
+            def assert_no_tk_closure(label: str, fn: object) -> None:
+                for cell in getattr(fn, "__closure__", None) or ():
+                    val = cell.cell_contents
+                    if isinstance(val, (FileOrganizerV2App, tk.Misc, tk.Variable, tk.Image)):
+                        raise AssertionError(
+                            f"Worker closure {label!r} unexpectedly captured {type(val).__name__}"
+                        )
+
+            try:
+                app.selected_folder = str(src)
+                app.analytics_folder = str(src)
+                app.duplicates_folder = str(src)
+                app.duplicates_view.set_folder(str(src))
+                scan = app.duplicate_service.scan_folder(src)
+                app.duplicates_view.show_result(scan)
+                app.duplicates_view.set_path_selected(str(f2), True)
+                plan = app.organizer_service.create_plan(src)
+                app.current_plan = plan
+                fake_op = mock.MagicMock(
+                    operation_id="op-closure-check",
+                    operation_type=QUARANTINE_OPERATION_TYPE,
+                    root_folder=str(src),
+                    can_undo=True,
+                    moves=(),
+                )
+                app._history_cache[fake_op.operation_id] = fake_op
+
+                with (
+                    mock.patch.object(app, "_start_worker", side_effect=spy_start),
+                    mock.patch("src.presentation.app.confirm_organize", return_value=True),
+                    mock.patch(
+                        "src.presentation.app.confirm_quarantine_duplicates", return_value=True
+                    ),
+                    mock.patch("src.presentation.app.confirm_undo", return_value=True),
+                ):
+                    app.refresh_preview()
+                    app.run_dry_run()
+                    app.run_organize()
+                    app.run_analytics()
+                    app.run_duplicates_scan()
+                    app.run_quarantine()
+                    app.run_undo(fake_op.operation_id)
+
+                expected_ops = {
+                    "Preview",
+                    "Dry Run",
+                    "Organize",
+                    "Analytics",
+                    "Duplicates",
+                    "Quarantine",
+                    "Undo",
+                }
+                self.assertEqual({name for name, _ in captured}, expected_ops)
+                for op_name, fn in captured:
+                    assert_no_tk_closure(op_name, fn)
+
+                # Also verify _start_worker's thread target closure and exception propagation.
+                captured_targets: list[object] = []
+                real_thread = threading.Thread
+
+                def spy_thread(*args, **kwargs):
+                    captured_targets.append(kwargs.get("target"))
+                    return real_thread(*args, **kwargs)
+
+                def boom() -> None:
+                    raise RuntimeError("worker-boom")
+
+                with mock.patch("src.presentation.app.threading.Thread", side_effect=spy_thread):
+                    app._start_worker("Boom", boom, cancel_event=None)
+                self.assertEqual(len(captured_targets), 1)
+                target_fn = captured_targets[0]
+                self.assertEqual(getattr(target_fn, "__name__", ""), "target")
+                assert_no_tk_closure("_start_worker.target", target_fn)
+                _wait_for_worker(app, label="boom", timeout=5.0)
+                with mock.patch("src.presentation.app.show_error") as spy_err:
+                    app._poll_queue()
+                spy_err.assert_called_once()
+                self.assertIn("worker-boom", str(spy_err.call_args))
+            finally:
+                worker_stopped = _shutdown_app_safely(root, app)
+                if worker_stopped:
+                    del app, ctx, root
+                    gc.collect()
+
+    def test_wait_for_worker_reports_actionable_diagnostics_on_timeout(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wp6_c3_diag_data_") as data_dir:
+            try:
+                root = tk.Tk()
+            except tk.TclError as error:
+                self.skipTest(f"Tk display unavailable: {error}")
+            root.withdraw()
+            ctx = build_startup_context(base_dir=data_dir)
+            app = FileOrganizerV2App(root, ctx)
+            entered = threading.Event()
+            release = threading.Event()
+
+            def gated() -> str:
+                entered.set()
+                release.wait(timeout=5.0)
+                return "done"
+
+            try:
+                app._start_worker("Gated", gated, cancel_event=threading.Event())
+                self.assertTrue(entered.wait(timeout=5.0))
+                with self.assertRaises(AssertionError) as ctx_err:
+                    _wait_for_worker(app, label="gated_op", timeout=0.05)
+                msg = str(ctx_err.exception)
+                self.assertIn("gated_op", msg)
+                self.assertIn("op='Gated'", msg)
+                self.assertIn("alive=True", msg)
+                self.assertIn("Worker stack:", msg)
+                release.set()
+                _wait_for_worker(app, label="gated_op_after_release", timeout=5.0)
+                app._poll_queue()
+            finally:
+                worker_stopped = _shutdown_app_safely(root, app, release_events=(release,))
+                if worker_stopped:
+                    del app, ctx, root
+                    gc.collect()
 
     def test_original_parent_directory_replaced_blocks_undo(self) -> None:
         with (
